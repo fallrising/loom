@@ -1,0 +1,13 @@
+/target/
+**/*.rs.bk
+Cargo.lock.bak
+
+# OS / editor cruft
+.DS_Store
+.idea/
+.vscode/
+
+# Frontend (when Node arrives)
+node_modules/
+dist/
+.vite/
