@@ -132,7 +132,7 @@ impl PtyManager {
 
         let stream_id = fresh_stream_id();
         let ring = entry.session.ring();
-        let (start_seq, start_dropped) =
+        let (start_last_seen, start_dropped) =
             emit_initial_replay(&stream_id, sid, &ring, &*self.batch_sink);
 
         let join = tokio::spawn(run_batcher_loop(
@@ -141,7 +141,7 @@ impl PtyManager {
             ring,
             self.batch_sink.clone(),
             self.batch_interval,
-            start_seq,
+            start_last_seen,
             start_dropped,
         ));
 

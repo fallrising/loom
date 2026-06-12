@@ -27,13 +27,25 @@ pub const DEFAULT_BATCH_INTERVAL: Duration = Duration::from_millis(20);
 
 /// Emit one immediate replay batch (full ring contents at this instant),
 /// then return the seq + dropped counters for the tick loop to start from.
+///
+/// Returns `last_seen = None` if the ring was empty at subscribe time —
+/// the tick loop will then pick up `seq = 0` (the very first frame) on its
+/// next poll instead of silently filtering it out. The previous shape
+/// `last_seen = 0` lost the first frame whenever `subscribe` raced ahead
+/// of the reader, which is the common case (spawn followed by an
+/// immediate subscribe before the child has had time to write).
 pub(crate) fn emit_initial_replay(
     stream_id: &StreamId,
     session_id: &SessionId,
     ring: &RingBuffer,
     sink: &dyn BatchSink,
-) -> (u64, u64) {
+) -> (Option<u64>, u64) {
     let poll = ring.poll(None);
+    let last_seen = if poll.new_frames.is_empty() {
+        None
+    } else {
+        Some(poll.latest_seq)
+    };
     if !poll.new_frames.is_empty() {
         sink.emit(PtyBatch {
             stream_id: stream_id.clone(),
@@ -43,18 +55,18 @@ pub(crate) fn emit_initial_replay(
             dropped_old: 0,
         });
     }
-    (poll.latest_seq, poll.dropped_total)
+    (last_seen, poll.dropped_total)
 }
 
-/// Tick loop body. Runs until aborted by the manager. `start_seq` and
-/// `start_dropped` should come from `emit_initial_replay`.
+/// Tick loop body. Runs until aborted by the manager. `start_last_seen`
+/// and `start_dropped` should come from `emit_initial_replay`.
 pub(crate) async fn run_batcher_loop(
     stream_id: StreamId,
     session_id: SessionId,
     ring: Arc<RingBuffer>,
     sink: Arc<dyn BatchSink>,
     interval: Duration,
-    mut last_seen_seq: u64,
+    mut last_seen: Option<u64>,
     mut last_observed_dropped: u64,
 ) {
     let mut ticker = tokio::time::interval(interval);
@@ -66,12 +78,13 @@ pub(crate) async fn run_batcher_loop(
 
     loop {
         ticker.tick().await;
-        let poll = ring.poll(Some(last_seen_seq));
+        let poll = ring.poll(last_seen);
         let delta_dropped = poll.dropped_total.saturating_sub(last_observed_dropped);
         if poll.new_frames.is_empty() && delta_dropped == 0 {
             continue;
         }
         let dropped_old = u32::try_from(delta_dropped).unwrap_or(u32::MAX);
+        let had_frames = !poll.new_frames.is_empty();
         let batch = PtyBatch {
             stream_id: stream_id.clone(),
             session_id: session_id.clone(),
@@ -79,7 +92,9 @@ pub(crate) async fn run_batcher_loop(
             dropped_old,
         };
         sink.emit(batch);
-        last_seen_seq = poll.latest_seq;
+        if had_frames {
+            last_seen = Some(poll.latest_seq);
+        }
         last_observed_dropped = poll.dropped_total;
     }
 }
@@ -104,14 +119,14 @@ mod tests {
 
         let sink = VecBatchSink::shared();
         let (sid, session_id) = ids();
-        let (seq, dropped) = emit_initial_replay(&sid, &session_id, &ring, sink.as_ref());
+        let (last_seen, dropped) = emit_initial_replay(&sid, &session_id, &ring, sink.as_ref());
 
         let batches = sink.snapshot();
         assert_eq!(batches.len(), 1);
         assert_eq!(batches[0].frames, vec!["b".to_string(), "c".to_string()]);
         // First batch: no "previous batch" delta exists.
         assert_eq!(batches[0].dropped_old, 0);
-        assert_eq!(seq, 2);
+        assert_eq!(last_seen, Some(2));
         assert_eq!(dropped, 1);
     }
 
@@ -120,10 +135,59 @@ mod tests {
         let ring = RingBuffer::new(4);
         let sink = VecBatchSink::shared();
         let (sid, session_id) = ids();
-        let (seq, dropped) = emit_initial_replay(&sid, &session_id, &ring, sink.as_ref());
+        let (last_seen, dropped) = emit_initial_replay(&sid, &session_id, &ring, sink.as_ref());
         assert!(sink.is_empty());
-        assert_eq!(seq, 0);
+        // None ⇒ tick loop will pick up seq=0 on its first poll.
+        assert_eq!(last_seen, None);
         assert_eq!(dropped, 0);
+    }
+
+    // Regression: subscribe-before-first-push must not lose seq=0.
+    // Previously the tick loop started from `last_seen_seq = 0` and filtered
+    // `seq > 0`, dropping the very first frame whenever a fast spawn+subscribe
+    // beat the reader to the ring.
+    #[tokio::test(flavor = "current_thread")]
+    async fn subscribe_before_first_push_still_delivers_seq_zero() {
+        let ring = Arc::new(RingBuffer::new(8));
+        let sink = VecBatchSink::shared();
+        let (sid, session_id) = ids();
+
+        // Empty ring at subscribe time.
+        let (last_seen, start_dropped) =
+            emit_initial_replay(&sid, &session_id, &ring, sink.as_ref());
+        assert_eq!(last_seen, None);
+        assert!(sink.is_empty());
+
+        let interval = Duration::from_millis(5);
+        let task = tokio::spawn(run_batcher_loop(
+            sid.clone(),
+            session_id.clone(),
+            ring.clone(),
+            sink.clone(),
+            interval,
+            last_seen,
+            start_dropped,
+        ));
+
+        // Push *after* subscribe — these are seqs 0 and 1.
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        ring.push("first".into());
+        ring.push("second".into());
+        tokio::time::sleep(Duration::from_millis(30)).await;
+
+        task.abort();
+        let _ = task.await;
+
+        let combined: Vec<String> = sink
+            .snapshot()
+            .iter()
+            .flat_map(|b| b.frames.iter().cloned())
+            .collect();
+        assert_eq!(
+            combined,
+            vec!["first".to_string(), "second".to_string()],
+            "seq=0 must not be lost when subscribe wins the race against the reader",
+        );
     }
 
     // Uses real time rather than paused-virtual to avoid the trap where
@@ -138,7 +202,7 @@ mod tests {
 
         // Seed pre-subscribe so the loop starts from a known position.
         ring.push("a".into());
-        let (start_seq, start_dropped) =
+        let (start_last_seen, start_dropped) =
             emit_initial_replay(&sid, &session_id, &ring, sink.as_ref());
         sink.take(); // discard replay; we're testing the delta loop now.
 
@@ -149,7 +213,7 @@ mod tests {
             ring.clone(),
             sink.clone(),
             interval,
-            start_seq,
+            start_last_seen,
             start_dropped,
         ));
 
