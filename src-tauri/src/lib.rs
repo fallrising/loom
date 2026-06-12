@@ -9,7 +9,9 @@
 pub mod pty;
 pub mod session_store;
 
-// B2 appends `pub mod fs;` below.
+// B2 (P0 risk #2 — fs echo-loop / save-doesn't-overwrite)
+pub mod fs;
+
 // B3 appends `pub mod mcp;` and `pub mod gate;`.
 // B4 appends `pub mod ai;`.
 // D1 appends `pub mod plugin;`.

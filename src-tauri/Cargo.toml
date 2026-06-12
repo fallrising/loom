@@ -29,6 +29,10 @@ rusqlite = { workspace = true }
 # Tracks B2..D1 append their own [dependencies] lines below this comment.
 # Do not modify or reorder lines above.
 
+# B2 (fs/)
+notify = { workspace = true }
+blake3 = { workspace = true }
+
 [dev-dependencies]
 tokio-test = { workspace = true }
 tempfile = { workspace = true }
