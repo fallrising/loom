@@ -7,7 +7,13 @@ Cargo.lock.bak
 .idea/
 .vscode/
 
-# Frontend (when Node arrives)
+# Frontend
 node_modules/
 dist/
 .vite/
+
+# Tauri-build outputs (regenerated each build)
+src-tauri/gen/
+
+# Local dev logs
+/tmp/loom-dev.log

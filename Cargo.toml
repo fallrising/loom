@@ -28,10 +28,15 @@ async-trait        = "0.1"
 notify             = "8"
 blake3             = "1"
 
+# V (vertical slice): Tauri shell connecting B1/B2 to a real window.
+tauri              = { version = "2", features = [] }
+tauri-build        = { version = "2", features = [] }
+
 # B1 dev
 tokio-test         = "0.4"
 tempfile           = "3"
 pretty_assertions  = "1"
+
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -50,3 +55,4 @@ must_use_candidate = "allow"
 # helps readability.
 doc_markdown = "allow"
 too_many_lines = "allow"
+similar_names = "allow"

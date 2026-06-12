@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 description = "Loom core: pty_manager, fs_watcher, session_store, mcp_host, ai_bridge."
+build = "build.rs"
 
 # This crate is shared by all B-tracks. Each track owns its own module subtree
 # under `src/`. The only file that requires append-only multi-track edits is
@@ -33,13 +34,25 @@ rusqlite = { workspace = true }
 notify = { workspace = true }
 blake3 = { workspace = true }
 
+# V (vertical slice): Tauri desktop shell.
+tauri = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[build-dependencies]
+tauri-build = { workspace = true }
+
 [dev-dependencies]
 tokio-test = { workspace = true }
 tempfile = { workspace = true }
 pretty_assertions = { workspace = true }
-tracing-subscriber = { workspace = true }
 
 [lib]
+name = "loom_core"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "loom"
+path = "src/main.rs"
 
 [lints]
 workspace = true
