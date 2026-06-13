@@ -7,6 +7,11 @@ import { CSS, NODE_SIZE } from "./config";
 
 export interface TerminalNodeData {
   sessionId: SessionId;
+  /// Spawn config preserved so persistence can save terminals as
+  /// tombstones (the only durable form, since session IDs are ephemeral).
+  cwd: string;
+  cmd: string | null;
+  shell: string;
   onKill: () => void;
   onClose: () => void;
   exitCode?: number | null;

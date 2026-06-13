@@ -31,6 +31,17 @@ import {
   edgeStyleFor,
   inferKindFromHandles,
 } from "./edges";
+import {
+  CANVAS_VERSION,
+  hydrate,
+  materializeEdge,
+  readCanvasSidecar,
+  serializeEdges,
+  serializeNodes,
+  writeCanvasSidecar,
+  type HydratedDocumentSpec,
+  type HydratedTerminalSpec,
+} from "./persistence";
 
 /// Stable node-types map. react-flow requires referential stability.
 const NODE_TYPES: NodeTypes = {
@@ -88,6 +99,10 @@ function CanvasInner({
   const [, setDocuments] = useState<Map<string, DocumentState>>(
     () => new Map(),
   );
+  // `hydrated` flips true after the on-mount load completes. The save
+  // effect bails until then so we don't immediately overwrite the
+  // sidecar with an empty canvas on first frame.
+  const [hydrated, setHydrated] = useState(false);
 
   // "Most recently added live terminal" is the implicit D-6 fallback.
   const activeTerminalId: SessionId | null = useMemo(() => {
@@ -213,6 +228,12 @@ function CanvasInner({
               style: NODE_SIZE.terminal,
               data: {
                 sessionId: newSid,
+                // Carry the spawn config forward so persistence and a
+                // future re-kill produce another tombstone with the
+                // same `was`.
+                cwd: was.cwd,
+                cmd: was.cmd,
+                shell: was.shell,
                 onKill: () => void killTerminal(newSid),
                 onClose: () => closeTerminal(newSid, newNodeId),
               },
@@ -316,6 +337,81 @@ function CanvasInner({
     };
   }, []);
 
+  // On mount: load the canvas sidecar and rehydrate nodes + edges.
+  // Terminals come back as tombstones (their session_id was ephemeral);
+  // documents come back as-is. Edges keep their kind. Runs once.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const sidecar = await readCanvasSidecar();
+      if (cancelled) return;
+      if (!sidecar) {
+        setHydrated(true);
+        return;
+      }
+      const { nodes: nodeSpecs, edges: edgeSpecs } = hydrate(sidecar);
+      const restoredNodes: Node[] = nodeSpecs.map((spec) => {
+        if (spec.kind === "document") {
+          const s = spec as HydratedDocumentSpec;
+          return {
+            id: s.id,
+            type: "document",
+            position: s.position,
+            data: {
+              path: s.path,
+              triggersTarget: null,
+              feedingTerminalIds: [],
+              onClose: () => closeDocument(s.id),
+            },
+            style: NODE_SIZE.document,
+          };
+        }
+        const s = spec as HydratedTerminalSpec;
+        return {
+          id: s.id,
+          type: "tombstone",
+          position: s.position,
+          data: {
+            reason: s.reason,
+            was: s.was,
+            // No exit code persisted; restart uses the saved `was`.
+            onRestart: () => void restartRef.current(s.id, s.was),
+            onDismiss: () => removeNodeRef.current(s.id),
+          },
+          style: NODE_SIZE.tombstone,
+        };
+      });
+      setNodes(restoredNodes);
+      setEdges(edgeSpecs.map(materializeEdge));
+      setHydrated(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // closeDocument is stable through useCallback; restartRef/removeNodeRef
+    // are refs. Load runs exactly once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Debounced save: whenever nodes or edges change after hydration,
+  // serialize and write back to `.loom/canvas.json`. 500 ms is short
+  // enough to feel "live" yet long enough to coalesce drag streams.
+  useEffect(() => {
+    if (!hydrated) return;
+    const handle = window.setTimeout(() => {
+      const payload = {
+        version: CANVAS_VERSION,
+        nodes: serializeNodes(nodes),
+        edges: serializeEdges(edges),
+      };
+      void writeCanvasSidecar(payload).catch((e) => {
+        // eslint-disable-next-line no-console
+        console.warn("canvas.json save failed", e);
+      });
+    }, 500);
+    return () => window.clearTimeout(handle);
+  }, [hydrated, nodes, edges]);
+
   // Spawn a new terminal node when the App signals.
   useEffect(() => {
     if (!addTerminalAt) return;
@@ -331,6 +427,9 @@ function CanvasInner({
           rows: 30,
         });
         if (cancelled) return;
+        // Pull the resolved cwd/cmd/shell so persistence has the durable
+        // values (the backend defaulted shell from $SHELL).
+        const meta = await ipc.sessionMeta(sid);
         const nodeId = `t-${sid}`;
         setTerminals((prev) => {
           const next = new Map(prev);
@@ -345,6 +444,9 @@ function CanvasInner({
             position: addTerminalAt,
             data: {
               sessionId: sid,
+              cwd: meta?.cwd ?? cwd,
+              cmd: meta?.cmd ?? null,
+              shell: meta?.shell ?? "/bin/sh",
               onKill: () => void killTerminal(sid),
               onClose: () => closeTerminal(sid, nodeId),
             },

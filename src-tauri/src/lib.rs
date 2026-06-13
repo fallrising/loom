@@ -99,6 +99,8 @@ pub fn run() {
             ipc::doc_commands::doc_mark_dirty,
             ipc::doc_commands::doc_mark_clean,
             ipc::doc_commands::doc_check_conflict,
+            ipc::doc_commands::canvas_read,
+            ipc::doc_commands::canvas_write,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Loom");

@@ -126,6 +126,38 @@ pub fn doc_check_conflict(state: State<'_, DocAppState>, path: String) -> Confli
     state.svc.check_conflict(Path::new(&path)).into()
 }
 
+// ── Canvas sidecar (.loom/canvas.json) ──────────────────────────────────
+//
+// D-4 sidecar: layout + edges are the *main* data on disk; SQLite is
+// downstream cache. The frontend owns the JSON schema (it knows
+// react-flow's node/edge shape best); the backend just streams strings
+// to and from the right path under the vault. The fs_watcher's
+// resulting FsChanged events for `.loom/canvas.json` are ignored by
+// the current frontend listeners (path mismatch) — no echo guard
+// registration needed here.
+
+const CANVAS_RELATIVE_PATH: &str = ".loom/canvas.json";
+
+#[tauri::command]
+pub fn canvas_read(state: State<'_, DocAppState>) -> Result<Option<String>, String> {
+    let path = state.vault_root.join(CANVAS_RELATIVE_PATH);
+    match std::fs::read_to_string(&path) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("read {}: {}", path.display(), e)),
+    }
+}
+
+#[tauri::command]
+pub fn canvas_write(state: State<'_, DocAppState>, content: String) -> Result<(), String> {
+    let path = state.vault_root.join(CANVAS_RELATIVE_PATH);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("create {}: {}", parent.display(), e))?;
+    }
+    crate::fs::atomic_write::atomic_write(&path, content.as_bytes()).map_err(fs_err_string)
+}
+
 fn fs_err_string(e: FsError) -> String {
     e.to_string()
 }
