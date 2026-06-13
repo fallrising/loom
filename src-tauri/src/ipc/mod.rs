@@ -7,6 +7,7 @@
 //! without ever pulling in webview machinery.
 
 pub mod commands;
+pub mod doc_commands;
 pub mod sinks;
 
 pub use sinks::{TauriBatchSink, TauriEventSink};

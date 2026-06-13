@@ -26,17 +26,26 @@ body,
 
 .app-header {
   display: flex;
-  gap: 8px;
+  gap: 12px;
   align-items: center;
   padding: 8px 12px;
   background: #1f1f1f;
   border-bottom: 1px solid #2c2c2c;
   font-size: 13px;
+  flex-wrap: wrap;
 }
 
 .app-header strong {
   font-weight: 600;
   color: #ffffff;
+}
+
+.app-header-section {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 12px;
+  border-left: 1px solid #2c2c2c;
 }
 
 .app-header .sid {
@@ -48,7 +57,7 @@ body,
   color: #8a8a8a;
 }
 
-.app-header button {
+button {
   background: #2a2a2a;
   color: #e6e6e6;
   border: 1px solid #3a3a3a;
@@ -58,15 +67,43 @@ body,
   cursor: pointer;
 }
 
-.app-header button:hover {
+button:hover {
   background: #353535;
 }
 
-.app-header button:disabled {
+button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 
+.empty-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  color: #8a8a8a;
+  font-size: 14px;
+}
+
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.workspace.split .pane + .pane {
+  border-left: 1px solid #2c2c2c;
+}
+
+/* terminal */
 .terminal-host {
   flex: 1;
   min-height: 0;
@@ -79,11 +116,173 @@ body,
   width: 100%;
 }
 
-.empty-state {
+/* open-doc prompt */
+.open-doc-prompt {
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #1a1a1a;
+  border-bottom: 1px solid #2c2c2c;
+  font-size: 13px;
+}
+
+.open-doc-prompt input {
+  background: #0d0d0d;
+  border: 1px solid #3a3a3a;
+  color: #e6e6e6;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  margin-left: 8px;
+  min-width: 280px;
+}
+
+/* document surface */
+.document-surface {
+  display: flex;
+  flex-direction: column;
   flex: 1;
+  min-height: 0;
+  background: #0d0d0d;
+}
+
+.document-header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 12px;
+  background: #1a1a1a;
+  border-bottom: 1px solid #2c2c2c;
+  font-size: 13px;
+}
+
+.document-dirty {
+  color: #f0c060;
+}
+
+.document-toast {
   color: #8a8a8a;
-  font-size: 14px;
+  font-style: italic;
+}
+
+.document-missing {
+  padding: 24px;
+  text-align: center;
+  color: #c0c0c0;
+}
+
+.document-missing code {
+  background: #1f1f1f;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 12px;
+}
+
+.document-error {
+  padding: 16px;
+  background: #3a1c1c;
+  color: #f0a0a0;
+}
+
+.document-editor-host {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.document-editor-host .cm-editor {
+  height: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+}
+
+.document-editor-host .cm-scroller {
+  overflow: auto;
+}
+
+/* runnable block widget */
+.loom-runnable-block {
+  margin: 6px 0;
+}
+
+.loom-run-button {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  background: #2a3a5a;
+  color: #e6e6e6;
+  border: 1px solid #3a4a7a;
+  border-radius: 4px;
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.loom-run-button:hover {
+  background: #344770;
+}
+
+.loom-output-section {
+  background: #161616;
+  border: 1px dashed #2c2c2c;
+  border-radius: 4px;
+  padding: 8px 12px;
+  margin: 4px 0 14px 0;
+  color: #6a6a6a;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 12px;
+  font-style: italic;
+}
+
+/* block-id chip */
+.loom-block-id-chip {
+  display: inline-block;
+  background: #1f2030;
+  color: #b0b8d0;
+  padding: 1px 6px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  margin-left: 4px;
+  border: 1px solid #2c3050;
+}
+
+/* inline reference chip */
+.loom-ref-chip {
+  display: inline-block;
+  background: #1c2c1f;
+  color: #b0d0b8;
+  padding: 1px 6px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  border: 1px solid #2c4030;
+  text-decoration: none;
+}
+
+.loom-ref-chip:hover {
+  background: #2a3d2e;
+}
+
+/* conflict banner */
+.loom-conflict-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  background: #3a2a14;
+  border-bottom: 1px solid #6a4020;
+  color: #f0c8a0;
+  font-size: 13px;
+  gap: 16px;
+}
+
+.loom-conflict-banner p {
+  margin: 4px 0 0 0;
+  font-size: 12px;
+  color: #d0b090;
+}
+
+.document-conflict-actions {
+  display: flex;
+  gap: 6px;
 }
