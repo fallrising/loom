@@ -43,7 +43,8 @@ export const CSS = {
 /// Words the run button shows for the static / runnable distinction.
 export const STRINGS = {
   runButton: "▶ run",
-  outputEmpty: "(no output yet — feeds_output_to will fill this once C4 wires the edge router)",
+  pinButton: "📌 Pin",
+  outputEmpty: "(no output yet — click ▶ on the block above to run)",
   conflictTitle: "External change detected",
   conflictBody:
     "The file changed on disk while you had unsaved edits. Reload to take the on-disk version (your edits will be lost), or keep editing and save to overwrite.",

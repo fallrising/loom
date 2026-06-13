@@ -237,6 +237,34 @@ button:disabled {
   font-style: italic;
 }
 
+.loom-output-section .loom-output-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-size: 11px;
+  color: #8a8a8a;
+}
+
+.loom-output-section .loom-output-label {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+}
+
+.loom-output-section .loom-pin-button {
+  background: #2a3a2a;
+  color: #d0e0d0;
+  border: 1px solid #3a5a3a;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.loom-output-section .loom-pin-button:hover {
+  background: #355035;
+  color: #ffffff;
+}
+
 .loom-output-section .loom-output-pre {
   margin: 0;
   white-space: pre-wrap;

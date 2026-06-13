@@ -234,6 +234,7 @@ class OutputSectionWidget extends WidgetType {
   constructor(
     private readonly bodyKey: string,
     private readonly text: string,
+    private readonly onPin: (bodyKey: string) => void,
   ) {
     super();
   }
@@ -252,14 +253,38 @@ class OutputSectionWidget extends WidgetType {
     if (this.text.length === 0) {
       wrap.textContent = STRINGS.outputEmpty;
       wrap.classList.add("loom-output-empty");
-    } else {
-      // Use a <pre> so whitespace and newlines render verbatim.
-      const pre = document.createElement("pre");
-      pre.className = "loom-output-pre";
-      pre.textContent = this.text;
-      wrap.appendChild(pre);
+      return wrap;
     }
+    // Header: Pin button on the left, label on the right.
+    const header = document.createElement("div");
+    header.className = "loom-output-header";
+    const pinBtn = document.createElement("button");
+    pinBtn.className = "loom-pin-button";
+    pinBtn.textContent = STRINGS.pinButton;
+    pinBtn.title = "Insert a markdown snapshot of this output below the block";
+    pinBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.onPin(this.bodyKey);
+    });
+    header.appendChild(pinBtn);
+    const label = document.createElement("span");
+    label.className = "loom-output-label";
+    label.textContent = `${this.text.length} chars`;
+    header.appendChild(label);
+    wrap.appendChild(header);
+    // Output body: use <pre> so whitespace and newlines render verbatim.
+    const pre = document.createElement("pre");
+    pre.className = "loom-output-pre";
+    pre.textContent = this.text;
+    wrap.appendChild(pre);
     return wrap;
+  }
+
+  override ignoreEvent(): boolean {
+    // Let the Pin button's click reach our handler instead of being
+    // intercepted by CodeMirror's view layer.
+    return false;
   }
 }
 
@@ -268,6 +293,7 @@ class OutputSectionWidget extends WidgetType {
 function buildDecorations(
   state: EditorState,
   onRun: (req: RunRequest) => void,
+  onPin: (bodyKey: string) => void,
 ): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
   const source = state.doc.toString();
@@ -292,7 +318,7 @@ function buildDecorations(
       closeLine.to,
       closeLine.to,
       Decoration.widget({
-        widget: new OutputSectionWidget(key, captured),
+        widget: new OutputSectionWidget(key, captured, onPin),
         side: 1,
         block: true,
       }),
@@ -303,10 +329,11 @@ function buildDecorations(
 
 export function runnableBlockExtension(
   onRun: (req: RunRequest) => void,
+  onPin: (bodyKey: string) => void,
 ): Extension {
   const deco = StateField.define<DecorationSet>({
     create(state) {
-      return buildDecorations(state, onRun);
+      return buildDecorations(state, onRun, onPin);
     },
     update(value, tr) {
       if (
@@ -317,7 +344,7 @@ export function runnableBlockExtension(
       ) {
         return value;
       }
-      return buildDecorations(tr.state, onRun);
+      return buildDecorations(tr.state, onRun, onPin);
     },
     provide(f) {
       return EditorView.decorations.from(f);

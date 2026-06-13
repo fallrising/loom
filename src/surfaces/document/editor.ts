@@ -14,7 +14,10 @@ import { blockIdExtension } from "./block_id";
 import {
   appendOutputEffect,
   clearOutputEffect,
+  findRunnableBlocks,
+  outputCaptureField,
   runnableBlockExtension,
+  blockKey,
   type RunRequest,
 } from "./runnable_block";
 
@@ -28,12 +31,25 @@ export interface CreateEditorArgs {
   onRefClick: (hit: { file: string; id: string }) => void;
 }
 
+export interface PinResult {
+  /// True if a snapshot was inserted; false when the block couldn't be
+  /// located (e.g., the user edited the block body after running).
+  inserted: boolean;
+  /// Absolute char position in the document where the snapshot starts.
+  /// `undefined` when `inserted` is false.
+  insertedAt?: number;
+}
+
 export interface EditorHandle {
   view: EditorView;
   replaceDoc: (content: string) => void;
   /// Append captured pty:io text to a runnable block's output section.
   appendOutput: (bodyKey: string, text: string) => void;
   clearOutput: (bodyKey: string) => void;
+  /// Insert the captured text for `bodyKey` as a markdown snapshot
+  /// immediately after the runnable block's closing fence, then clear
+  /// the capture. Returns metadata about what happened.
+  pinOutput: (bodyKey: string) => PinResult;
   destroy: () => void;
 }
 
@@ -55,6 +71,12 @@ export function createEditor(args: CreateEditorArgs): EditorHandle {
     }
   });
 
+  // Forward declaration of the pinOutput closure so we can pass `onPin`
+  // into the runnable block extension before we've built the handle.
+  let pinOutputImpl: (bodyKey: string) => PinResult = () => ({
+    inserted: false,
+  });
+
   const state = EditorState.create({
     doc: args.initialContent,
     extensions: [
@@ -65,7 +87,9 @@ export function createEditor(args: CreateEditorArgs): EditorHandle {
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       oneDark,
       EditorView.lineWrapping,
-      runnableBlockExtension(args.onRun),
+      runnableBlockExtension(args.onRun, (bodyKey) => {
+        pinOutputImpl(bodyKey);
+      }),
       blockIdExtension(args.onRefClick),
       changeListener,
     ],
@@ -75,6 +99,35 @@ export function createEditor(args: CreateEditorArgs): EditorHandle {
     state,
     parent: args.parent,
   });
+
+  // Now that `view` exists, define the real pin implementation.
+  pinOutputImpl = (bodyKey: string): PinResult => {
+    const capture = view.state.field(outputCaptureField, false);
+    const text = capture?.outputs.get(bodyKey) ?? "";
+    if (!text) return { inserted: false };
+
+    // Find the matching block in the current document so we know where
+    // to insert. Body-key match handles the common case where the user
+    // hasn't edited the block between ▶ and Pin.
+    const source = view.state.doc.toString();
+    const block = findRunnableBlocks(source).find(
+      (b) => blockKey(b.body) === bodyKey,
+    );
+    if (!block) return { inserted: false };
+
+    const closeLine = view.state.doc.line(
+      Math.min(block.fenceEndLine, view.state.doc.lines),
+    );
+    // Insert after the closing fence, on a fresh line.
+    const insertAt = closeLine.to;
+    const snippet = formatSnapshot(block.body, text);
+
+    view.dispatch({
+      changes: { from: insertAt, insert: snippet },
+      effects: clearOutputEffect.of({ bodyKey }),
+    });
+    return { inserted: true, insertedAt: insertAt };
+  };
 
   return {
     view,
@@ -93,8 +146,30 @@ export function createEditor(args: CreateEditorArgs): EditorHandle {
         effects: clearOutputEffect.of({ bodyKey }),
       });
     },
+    pinOutput(bodyKey) {
+      return pinOutputImpl(bodyKey);
+    },
     destroy() {
       view.destroy();
     },
   };
+}
+
+function formatSnapshot(sourceCmd: string, text: string): string {
+  // TDD §8 step 5: snapshot carries source command + timestamp + content.
+  // Markdown form keeps the file readable in Obsidian / plain editors.
+  const ts = new Date().toISOString().replace("T", " ").slice(0, 19);
+  const firstLine = sourceCmd.split("\n", 1)[0] ?? sourceCmd;
+  // Pick a fence that doesn't appear in the body. The default of 3
+  // backticks is unsafe if the output itself contains ```; bump to a
+  // longer run when needed.
+  let fence = "```";
+  while (text.includes(fence)) fence += "`";
+  // Trim trailing whitespace so the inserted block stays tight; we
+  // always emit our own leading + trailing newlines.
+  const body = text.replace(/\s+$/, "");
+  return (
+    `\n\n> 📌 **Pinned ${ts}** from \`${firstLine}\`\n` +
+    `${fence}text\n${body}\n${fence}\n`
+  );
 }
