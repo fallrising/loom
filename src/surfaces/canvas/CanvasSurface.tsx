@@ -120,6 +120,28 @@ function CanvasInner({
     [edges, nodes, activeTerminalId],
   );
 
+  // For each document node, find the terminals whose pty:io output
+  // should be captured into the doc's runnable-block output sections.
+  // These are the live `terminal`-typed sources of every incoming
+  // `feeds_output_to` edge to the doc.
+  const feedersFor = useCallback(
+    (docNodeId: string): SessionId[] => {
+      const out: SessionId[] = [];
+      for (const e of edges) {
+        if (e.target !== docNodeId) continue;
+        if ((e.data as LoomEdgeData | undefined)?.kind !== "feeds_output_to") {
+          continue;
+        }
+        const src = nodes.find((n) => n.id === e.source);
+        if (!src || src.type !== "terminal") continue;
+        const data = src.data as { sessionId?: SessionId } | undefined;
+        if (data?.sessionId) out.push(data.sessionId);
+      }
+      return out;
+    },
+    [edges, nodes],
+  );
+
   const removeNode = useCallback((id: string) => {
     setNodes((prev) => prev.filter((n) => n.id !== id));
     setEdges((prev) => prev.filter((e) => e.source !== id && e.target !== id));
@@ -224,6 +246,10 @@ function CanvasInner({
   useEffect(() => {
     triggersTargetForRef.current = triggersTargetFor;
   }, [triggersTargetFor]);
+  const feedersForRef = useRef(feedersFor);
+  useEffect(() => {
+    feedersForRef.current = feedersFor;
+  }, [feedersFor]);
   const restartRef = useRef(restartTombstone);
   useEffect(() => {
     restartRef.current = restartTombstone;
@@ -356,6 +382,7 @@ function CanvasInner({
         data: {
           path,
           triggersTarget: triggersTargetForRef.current(nodeId),
+          feedingTerminalIds: feedersForRef.current(nodeId),
           onClose: () => closeDocument(nodeId),
         },
         style: NODE_SIZE.document,
@@ -365,22 +392,48 @@ function CanvasInner({
   }, [addDocumentAt, closeDocument, onConsumedAdd]);
 
   // Whenever the D-6 resolution might have changed (active terminal,
-  // edges, or terminal set), push the freshly-resolved `triggersTarget`
-  // into every document node's data so its ▶ click knows where to land.
+  // edges, or terminal set), push the freshly-resolved triggersTarget
+  // and feedingTerminalIds into every document node's data so its ▶
+  // click knows where to land and its output capture knows whom to
+  // listen to.
+  //
+  // CRITICAL: this effect MUST be a no-op when nothing actually changed.
+  // `triggersTargetFor` and `feedersFor` are useCallbacks that depend on
+  // `nodes`, so calling `setNodes` with a freshly mapped array creates a
+  // new node identity → new callback identity → effect re-runs → infinite
+  // loop. We bail out and return the previous array reference when the
+  // resolved values are equal to what's already stored.
   useEffect(() => {
-    setNodes((prev) =>
-      prev.map((n) =>
-        n.type === "document"
-          ? {
-              ...n,
-              data: { ...n.data, triggersTarget: triggersTargetFor(n.id) },
-            }
-          : n,
-      ),
-    );
-    // We deliberately depend on the function identity rather than the
-    // raw inputs so we re-resolve exactly once per dependency change.
-  }, [triggersTargetFor]);
+    setNodes((prev) => {
+      let changed = false;
+      const next = prev.map((n) => {
+        if (n.type !== "document") return n;
+        const newTarget = triggersTargetFor(n.id);
+        const newFeeders = feedersFor(n.id);
+        const oldData = n.data as {
+          triggersTarget?: SessionId | null;
+          feedingTerminalIds?: SessionId[];
+        };
+        const oldTarget = oldData.triggersTarget ?? null;
+        const oldFeeders = oldData.feedingTerminalIds ?? [];
+        const targetSame = oldTarget === newTarget;
+        const feedersSame =
+          oldFeeders.length === newFeeders.length &&
+          oldFeeders.every((v, i) => v === newFeeders[i]);
+        if (targetSame && feedersSame) return n;
+        changed = true;
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            triggersTarget: newTarget,
+            feedingTerminalIds: newFeeders,
+          },
+        };
+      });
+      return changed ? next : prev;
+    });
+  }, [triggersTargetFor, feedersFor]);
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     setNodes((nds) => applyNodeChanges(changes, nds));

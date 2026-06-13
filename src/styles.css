@@ -227,10 +227,22 @@ button:disabled {
   border-radius: 4px;
   padding: 8px 12px;
   margin: 4px 0 14px 0;
-  color: #6a6a6a;
+  color: #c0d0e0;
   font-family: ui-monospace, SFMono-Regular, monospace;
   font-size: 12px;
+}
+
+.loom-output-section.loom-output-empty {
+  color: #6a6a6a;
   font-style: italic;
+}
+
+.loom-output-section .loom-output-pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow: auto;
 }
 
 /* block-id chip */
@@ -353,6 +365,16 @@ button:disabled {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* react-flow / our base CSS suppress text selection at the canvas level;
+     re-enable it inside the node body so xterm and CodeMirror can do their
+     own selection. */
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: auto;
+}
+
+.loom-canvas-node-body * {
+  cursor: auto;
 }
 
 /* react-flow overrides for dark theme */

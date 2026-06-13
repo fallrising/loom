@@ -11,7 +11,12 @@ import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView, keymap } from "@codemirror/view";
 
 import { blockIdExtension } from "./block_id";
-import { runnableBlockExtension, type RunRequest } from "./runnable_block";
+import {
+  appendOutputEffect,
+  clearOutputEffect,
+  runnableBlockExtension,
+  type RunRequest,
+} from "./runnable_block";
 
 export interface CreateEditorArgs {
   parent: HTMLElement;
@@ -26,6 +31,9 @@ export interface CreateEditorArgs {
 export interface EditorHandle {
   view: EditorView;
   replaceDoc: (content: string) => void;
+  /// Append captured pty:io text to a runnable block's output section.
+  appendOutput: (bodyKey: string, text: string) => void;
+  clearOutput: (bodyKey: string) => void;
   destroy: () => void;
 }
 
@@ -73,6 +81,16 @@ export function createEditor(args: CreateEditorArgs): EditorHandle {
     replaceDoc(content) {
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: content },
+      });
+    },
+    appendOutput(bodyKey, text) {
+      view.dispatch({
+        effects: appendOutputEffect.of({ bodyKey, text }),
+      });
+    },
+    clearOutput(bodyKey) {
+      view.dispatch({
+        effects: clearOutputEffect.of({ bodyKey }),
       });
     },
     destroy() {

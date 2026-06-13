@@ -1,6 +1,6 @@
-// Edge config + kind→style mapping. The canvas only renders `triggers`
-// today; `feeds_output_to` and `context_for` reserve their colors so they
-// can be added without re-theming the canvas later.
+// Edge config + kind→style mapping. The canvas renders `triggers`
+// (doc→terminal) and `feeds_output_to` (terminal→doc); `context_for`
+// reserves its color so it can be added without re-theming later.
 
 import type { Edge, EdgeMarker } from "@xyflow/react";
 import { MarkerType } from "@xyflow/react";
@@ -32,14 +32,22 @@ export function edgeStyleFor(kind: EdgeKind): {
   };
 }
 
-/// Default kind for a freshly user-drawn connection. Today doc→terminal
-/// is the only legal direction so it's always `triggers`.
+/// Direction-aware edge kind inference for a freshly drawn connection.
+///
+/// - doc → terminal : `triggers` (▶ injection target)
+/// - terminal → doc : `feeds_output_to` (pty:io batches feed the doc's
+///                    runnable-block output sections)
+///
+/// Anything else, including connections involving tombstones, is rejected
+/// (returns null) so the canvas drops the user's drag without creating an
+/// orphan edge.
 export function inferKindFromHandles(
   sourceType: "document" | "terminal" | "tombstone" | undefined,
   targetType: "document" | "terminal" | "tombstone" | undefined,
 ): EdgeKind | null {
-  if (sourceType === "document" && targetType === "terminal") {
-    return "triggers";
+  if (sourceType === "document" && targetType === "terminal") return "triggers";
+  if (sourceType === "terminal" && targetType === "document") {
+    return "feeds_output_to";
   }
   return null;
 }

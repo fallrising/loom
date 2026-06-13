@@ -1,6 +1,6 @@
 // Runnable-block decoration: any fenced code block whose info-string
 // matches `<lang> run [...]` gets a ▶ widget above it and an output
-// placeholder below.
+// section below.
 //
 // We intentionally do NOT plug into CodeMirror's markdown language parser:
 // a regex over the visible buffer is enough for the demo and avoids
@@ -12,12 +12,21 @@
 // at the first render. They must come from a `StateField` whose
 // `provide(f)` hands them to `EditorView.decorations`. That's why this
 // module uses StateField rather than ViewPlugin.
+//
+// Output capture (post-C4-min): each block is keyed by its body text.
+// When a ▶ inject is routed to a terminal that feeds back into this
+// document (via a `feeds_output_to` edge on the canvas), the
+// DocumentSurface dispatches `appendOutputEffect` with chunks of raw
+// pty:io text; the OutputSectionWidget reads from the same StateField
+// and renders the accumulated text below the block.
 
 import {
   RangeSetBuilder,
+  StateEffect,
   StateField,
   type EditorState,
   type Extension,
+  type Transaction,
 } from "@codemirror/state";
 import {
   Decoration,
@@ -93,6 +102,96 @@ export interface RunRequest {
   cwd: string | undefined;
 }
 
+// ── Output capture state ────────────────────────────────────────────────
+
+/// A block is identified by its body text. Edits invalidate the key —
+/// captured output disassociates if the user changes the block body,
+/// which is acceptable for v1.
+export function blockKey(body: string): string {
+  return body;
+}
+
+export interface OutputState {
+  /// blockKey → captured text (raw pty:io bytes, minus carriage returns
+  /// and color codes for legibility).
+  outputs: Map<string, string>;
+}
+
+const EMPTY_OUTPUT_STATE: OutputState = { outputs: new Map() };
+
+export const appendOutputEffect = StateEffect.define<{
+  bodyKey: string;
+  text: string;
+}>();
+
+export const clearOutputEffect = StateEffect.define<{ bodyKey: string }>();
+
+export const outputCaptureField = StateField.define<OutputState>({
+  create(): OutputState {
+    return EMPTY_OUTPUT_STATE;
+  },
+  update(value: OutputState, tr: Transaction): OutputState {
+    let next = value;
+    for (const e of tr.effects) {
+      if (e.is(appendOutputEffect)) {
+        const map = new Map(next.outputs);
+        const prior = map.get(e.value.bodyKey) ?? "";
+        map.set(e.value.bodyKey, prior + cleanFrame(e.value.text));
+        next = { outputs: map };
+      } else if (e.is(clearOutputEffect)) {
+        const map = new Map(next.outputs);
+        map.delete(e.value.bodyKey);
+        next = { outputs: map };
+      }
+    }
+    return next;
+  },
+});
+
+function cleanFrame(s: string): string {
+  // Strip the visual noise that makes raw PTY output unreadable in a
+  // non-terminal context: ANSI CSI / OSC sequences, two-byte ESC
+  // sequences, other C0 control bytes, bare CRs. Build every control
+  // byte from charCodes — embedding literals breaks tooling pipelines
+  // that munge 0x1B.
+  const ESC = String.fromCharCode(0x1b);
+  const BEL = String.fromCharCode(0x07);
+  const CR = String.fromCharCode(0x0d);
+  const LF = String.fromCharCode(0x0a);
+  let out = s;
+  // 1. CSI: ESC [ <params> <intermediate> <final>. Covers SGR colors,
+  //    cursor moves, bracketed paste enable/disable, mouse modes
+  //    ("?2004h"), etc.
+  out = out.replace(new RegExp(ESC + "\\[[0-9;?]*[ -/]*[@-~]", "g"), "");
+  // 2. OSC: ESC ] <payload> (BEL | ESC \\). zsh emits OSC 7 (cwd report)
+  //    and OSC 8 (hyperlinks) all over modern prompts; both terminate
+  //    here.
+  out = out.replace(
+    new RegExp(
+      ESC + "\\][^" + BEL + ESC + "]*(" + BEL + "|" + ESC + "\\\\)",
+      "g",
+    ),
+    "",
+  );
+  // 3. Two-byte ESC sequences: ESC followed by any single byte. After CSI
+  //    and OSC are stripped, anything that still starts with ESC is one
+  //    of these (SS2 / SS3 / RIS / charset switch / …).
+  out = out.replace(new RegExp(ESC + ".", "g"), "");
+  // 4. Stray lone ESCs (defensive).
+  out = out.split(ESC).join("");
+  // 5. Other C0 control bytes except newline (0x0a) and tab (0x09).
+  out = out.replace(
+    new RegExp("[\\u0000-\\u0008\\u000b-\\u001f]", "g"),
+    "",
+  );
+  // 6. Bare CR (CR without a following LF).
+  out = out.replace(new RegExp(CR + "(?!" + LF + ")", "g"), "");
+  return out;
+}
+
+
+// ── Widgets ─────────────────────────────────────────────────────────────
+
 class RunButtonWidget extends WidgetType {
   constructor(
     private readonly lang: string,
@@ -132,19 +231,39 @@ class RunButtonWidget extends WidgetType {
 }
 
 class OutputSectionWidget extends WidgetType {
-  override toDOM(): HTMLElement {
-    const wrap = document.createElement("div");
-    wrap.className = CSS.outputSection;
-    wrap.textContent = STRINGS.outputEmpty;
-    return wrap;
+  constructor(
+    private readonly bodyKey: string,
+    private readonly text: string,
+  ) {
+    super();
   }
 
   override eq(other: WidgetType): boolean {
-    // All output section widgets render identically right now; treat them
-    // as equal so CodeMirror reuses DOM nodes between updates.
-    return other instanceof OutputSectionWidget;
+    return (
+      other instanceof OutputSectionWidget &&
+      other.bodyKey === this.bodyKey &&
+      other.text === this.text
+    );
+  }
+
+  override toDOM(): HTMLElement {
+    const wrap = document.createElement("div");
+    wrap.className = CSS.outputSection;
+    if (this.text.length === 0) {
+      wrap.textContent = STRINGS.outputEmpty;
+      wrap.classList.add("loom-output-empty");
+    } else {
+      // Use a <pre> so whitespace and newlines render verbatim.
+      const pre = document.createElement("pre");
+      pre.className = "loom-output-pre";
+      pre.textContent = this.text;
+      wrap.appendChild(pre);
+    }
+    return wrap;
   }
 }
+
+// ── Decoration builder ──────────────────────────────────────────────────
 
 function buildDecorations(
   state: EditorState,
@@ -152,11 +271,14 @@ function buildDecorations(
 ): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
   const source = state.doc.toString();
+  const capture = state.field(outputCaptureField, false) ?? EMPTY_OUTPUT_STATE;
   for (const block of findRunnableBlocks(source)) {
     const openLine = state.doc.line(block.fenceStartLine);
     const closeLine = state.doc.line(
       Math.min(block.fenceEndLine, state.doc.lines),
     );
+    const key = blockKey(block.body);
+    const captured = capture.outputs.get(key) ?? "";
     builder.add(
       openLine.from,
       openLine.from,
@@ -170,7 +292,7 @@ function buildDecorations(
       closeLine.to,
       closeLine.to,
       Decoration.widget({
-        widget: new OutputSectionWidget(),
+        widget: new OutputSectionWidget(key, captured),
         side: 1,
         block: true,
       }),
@@ -182,12 +304,17 @@ function buildDecorations(
 export function runnableBlockExtension(
   onRun: (req: RunRequest) => void,
 ): Extension {
-  return StateField.define<DecorationSet>({
+  const deco = StateField.define<DecorationSet>({
     create(state) {
       return buildDecorations(state, onRun);
     },
     update(value, tr) {
-      if (!tr.docChanged) {
+      if (
+        !tr.docChanged &&
+        !tr.effects.some(
+          (e) => e.is(appendOutputEffect) || e.is(clearOutputEffect),
+        )
+      ) {
         return value;
       }
       return buildDecorations(tr.state, onRun);
@@ -196,4 +323,8 @@ export function runnableBlockExtension(
       return EditorView.decorations.from(f);
     },
   });
+  // The capture state field must be installed before the decoration
+  // field that reads from it; CodeMirror resolves field order from the
+  // extension array order.
+  return [outputCaptureField, deco];
 }

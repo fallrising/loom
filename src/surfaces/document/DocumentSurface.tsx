@@ -7,6 +7,7 @@ import * as ipc from "../../ipc";
 
 import * as doc from "./doc_ipc";
 import { createEditor, type EditorHandle } from "./editor";
+import { blockKey } from "./runnable_block";
 import { STRINGS, CSS } from "./config";
 
 interface DocumentSurfaceProps {
@@ -38,6 +39,16 @@ export function DocumentSurface({
   useEffect(() => {
     activeTerminalRef.current = activeTerminalId;
   }, [activeTerminalId]);
+
+  // Which runnable block is currently capturing pty:io (TDD §8 step 4 —
+  // live output under the block). Set when ▶ fires; cleared by a
+  // subsequent ▶ on a different block. Capture is gated **only** on the
+  // target session matching — `feeds_output_to` is NOT consulted here;
+  // it's reserved for the Pin-snapshot path (TDD §8 step 5).
+  const activeCaptureRef = useRef<{
+    bodyKey: string;
+    sessionId: SessionId;
+  } | null>(null);
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<EditorHandle | null>(null);
@@ -127,16 +138,21 @@ export function DocumentSurface({
               flash("no active terminal — click 'spawn shell' first");
               return;
             }
+            // TDD §8 step 4: post-▶ output flows into the clicked block's
+            // output section automatically. No edge required — the routing
+            // is "this block, this run, this terminal." `feeds_output_to`
+            // is reserved for the Pin-snapshot path (step 5, future).
+            const key = blockKey(req.body);
+            activeCaptureRef.current = { bodyKey: key, sessionId: target };
+            editorRef.current?.clearOutput(key);
             // Shell line-discipline expects CR (\r) to mean "submit a
             // command." Map every \n in the body to \r, append a final
             // \r so the last (and possibly only) line runs, and prepend
             // `cd <cwd>\r` when the block specified one (Min-D-6 B).
             //
             // Single-quoting the cwd lets the user pass paths with shell
-            // metacharacters safely. If the user wrote `cwd="…"` we
-            // already stripped the surrounding quotes; here we re-wrap
-            // in single quotes for shell safety. Embedded single quotes
-            // are escaped using the standard `'\''` idiom.
+            // metacharacters safely; embedded single quotes are escaped
+            // using the standard `'\''` idiom.
             const cdPrefix = req.cwd
               ? `cd '${req.cwd.replace(/'/g, "'\\''")}'\r`
               : "";
@@ -173,6 +189,33 @@ export function DocumentSurface({
       void doc.docClose(path);
     };
   }, [path]);
+
+  // Listen for pty:io batches: append to the active capture block if
+  // the batch is from the session ▶ targeted. No feeds_output_to gate —
+  // that edge belongs to the Pin path, not live capture.
+  useEffect(() => {
+    let alive = true;
+    let off: (() => void) | undefined;
+    void (async () => {
+      const unlisten = await ipc.onPtyIo((batch) => {
+        const cap = activeCaptureRef.current;
+        if (!cap) return;
+        if (batch.session_id !== cap.sessionId) return;
+        const text = batch.frames.join("");
+        if (!text) return;
+        editorRef.current?.appendOutput(cap.bodyKey, text);
+      });
+      if (!alive) {
+        unlisten();
+        return;
+      }
+      off = unlisten;
+    })();
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, []);
 
   // Listen for FsChanged events affecting this path.
   useEffect(() => {

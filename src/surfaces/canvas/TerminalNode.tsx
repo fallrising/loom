@@ -19,9 +19,10 @@ export function TerminalNode({ data }: NodeProps) {
       className={CSS.nodeFrame}
       style={{ width: NODE_SIZE.terminal.width, height: NODE_SIZE.terminal.height }}
     >
-      {/* Terminals receive `triggers` edges — they're the *target* of
-          injection. */}
-      <Handle type="target" position={Position.Left} />
+      {/* Terminals receive `triggers` edges (left handle) and emit
+          `feeds_output_to` edges (right handle). */}
+      <Handle type="target" position={Position.Left} id="in" />
+      <Handle type="source" position={Position.Right} id="out" />
       <div className={CSS.nodeHeader}>
         <strong>terminal</strong>
         <span className="sid">{d.sessionId}</span>
@@ -31,7 +32,10 @@ export function TerminalNode({ data }: NodeProps) {
           <span className="meta">exited (code={String(d.exitCode)})</span>
         )}
       </div>
-      <div className={CSS.nodeBody}>
+      {/* `nodrag nowheel` are react-flow conventions: pointer / wheel
+          events here pass through to xterm so the user can type, select
+          text, and scroll without dragging or zooming the canvas. */}
+      <div className={`${CSS.nodeBody} nodrag nowheel`}>
         <TerminalView sessionId={d.sessionId} />
       </div>
     </div>
