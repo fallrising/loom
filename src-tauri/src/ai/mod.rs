@@ -1,18 +1,24 @@
-//! AI bridge — Anthropic API client + streaming infrastructure.
+//! AI bridge — streaming text completion across multiple vendors.
 //!
-//! v1 scope (see chat history for full design rationale):
-//! - Text completion only (no tool use, no agentic loop — those layer
-//!   onto B3's approve gate).
-//! - One in-flight request per session via cancellable token.
-//! - System prompt cached via `cache_control: ephemeral` for repeat
-//!   calls within the 5-minute TTL.
-//! - Streamed via SSE so the user can cancel mid-response and stop
-//!   spending output tokens.
+//! Layered to keep vendor differences contained:
 //!
-//! The actual Tauri command surface lives in `crate::ipc::ai_commands`.
+//! - `provider.rs` defines the trait every vendor implements.
+//! - `providers/` hosts the per-vendor impls (Anthropic, OpenAI,
+//!   DeepSeek — the last two share a body shape).
+//! - `client.rs` is the provider-agnostic HTTP + SSE driver.
+//! - `service.rs` glues request lifecycle (in-flight map, cancellation,
+//!   per-vendor env-var defaults).
+//!
+//! Selection: `LOOM_AI_PROVIDER` env var (default: `anthropic`).
+//! Per-provider keys: `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` /
+//! `DEEPSEEK_API_KEY`. Model defaults per provider; `LOOM_AI_MODEL`
+//! overrides. v1 stays at text completion (no tool use, no agentic
+//! loop — those layer onto B3's approve gate later).
 
 pub mod client;
 pub mod error;
+pub mod provider;
+pub mod providers;
 pub mod service;
 
 pub use error::{AiError, AiResult};

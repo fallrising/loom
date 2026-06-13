@@ -8,8 +8,10 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
-use super::client::{AnthropicConfig, CompletionRequest, StreamEvent, Streamer, Usage};
+use super::client::{CompletionRequest, Streamer};
 use super::error::{AiError, AiResult};
+use super::provider::{Provider, ProviderConfig, ProviderKind, StreamEvent, Usage};
+use super::providers::{AnthropicProvider, OpenAiProvider};
 
 pub type AiRequestId = String;
 
@@ -57,25 +59,26 @@ impl From<Usage> for UsageDto {
 
 #[derive(serde::Serialize, Clone)]
 pub struct AiStatus {
-    pub key_present: bool,
+    pub provider: String,
     pub model: String,
+    pub key_present: bool,
+    /// Env var the user needs to set for the active provider's key. The
+    /// frontend reads this to produce a friendly empty-state message
+    /// without hard-coding per-provider strings.
+    pub key_env: String,
 }
 
-const DEFAULT_MODEL: &str = "claude-sonnet-4-6";
+const PROVIDER_ENV: &str = "LOOM_AI_PROVIDER";
 const MODEL_ENV: &str = "LOOM_AI_MODEL";
-// TODO(multi-provider): replace these single-vendor consts with a
-// `LOOM_AI_PROVIDER` env (anthropic / openai / deepseek) + per-provider
-// `<PROVIDER>_API_KEY` + a `Provider` trait owning the HTTP/SSE quirks.
-const API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
 const DEFAULT_MAX_TOKENS: u32 = 2048;
 const MAX_TOKENS_ENV: &str = "LOOM_AI_MAX_TOKENS";
 const SYSTEM_PROMPT: &str = "\
-You are Claude, embedded inside Loom — an AI-native workspace whose plain-\
-text markdown documents live next to live PTY terminals on a spatial \
-canvas. The user is iterating on a plan or notes. When they ask, expand, \
-revise, or annotate — directly, concisely, with valid markdown. Prefer \
-fenced code blocks for commands the user would run; use plain prose for \
-analysis. Don't repeat the user's document back to them.";
+You are an assistant embedded inside Loom — an AI-native workspace whose \
+plain-text markdown documents live next to live PTY terminals on a \
+spatial canvas. The user is iterating on a plan or notes. When they ask, \
+expand, revise, or annotate — directly, concisely, with valid markdown. \
+Prefer fenced code blocks for commands the user would run; use plain \
+prose for analysis. Don't repeat the user's document back to them.";
 
 pub struct AiService {
     inflight: Mutex<HashMap<AiRequestId, CancellationToken>>,
@@ -90,11 +93,17 @@ impl AiService {
     }
 
     pub fn status() -> AiStatus {
+        let kind = active_provider_kind();
+        let key_env = kind.api_key_env();
+        let key_present = std::env::var(key_env)
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
+        let model = std::env::var(MODEL_ENV).unwrap_or_else(|_| kind.default_model().into());
         AiStatus {
-            key_present: std::env::var(API_KEY_ENV)
-                .map(|v| !v.trim().is_empty())
-                .unwrap_or(false),
-            model: std::env::var(MODEL_ENV).unwrap_or_else(|_| DEFAULT_MODEL.into()),
+            provider: kind.as_str().into(),
+            model,
+            key_present,
+            key_env: key_env.into(),
         }
     }
 
@@ -120,7 +129,7 @@ impl AiService {
     where
         F: FnMut(AiChunk) + Send + 'static,
     {
-        let cfg = Self::config()?;
+        let (cfg, provider) = Self::build_call()?;
         let cancel = CancellationToken::new();
         self.inflight
             .lock()
@@ -130,7 +139,7 @@ impl AiService {
             request_id: request_id.clone(),
         });
 
-        let streamer = Streamer::new(cfg);
+        let streamer = Streamer::new(cfg, provider);
         let req = CompletionRequest {
             prompt,
             context_doc,
@@ -146,17 +155,12 @@ impl AiService {
                     request_id: req_id_for_callback.clone(),
                     usage: u.into(),
                 }),
-                StreamEvent::Done => {}
+                StreamEvent::StreamDone => {}
             })
             .await;
 
-        // Whatever happened, the request is no longer in-flight.
         self.inflight.lock().remove(&request_id);
 
-        // The shared emit_chunk closure was moved into the streamer above
-        // and is now dropped; the terminal Cancelled/Error events get
-        // emitted by the caller (Tauri command handler) on this Err
-        // return.
         match result {
             Ok(_) => Ok(()),
             Err(AiError::Cancelled(_)) => Err(AiError::Cancelled(request_id)),
@@ -164,24 +168,32 @@ impl AiService {
         }
     }
 
-    fn config() -> AiResult<AnthropicConfig> {
-        let api_key = std::env::var(API_KEY_ENV)
+    fn build_call() -> AiResult<(ProviderConfig, Box<dyn Provider>)> {
+        let kind = active_provider_kind();
+        let key_env = kind.api_key_env();
+        let api_key = std::env::var(key_env)
             .map(|v| v.trim().to_string())
             .ok()
             .filter(|v| !v.is_empty())
             .ok_or(AiError::MissingApiKey)?;
-        let model = std::env::var(MODEL_ENV).unwrap_or_else(|_| DEFAULT_MODEL.into());
+        let model = std::env::var(MODEL_ENV).unwrap_or_else(|_| kind.default_model().into());
         let max_tokens = std::env::var(MAX_TOKENS_ENV)
             .ok()
             .and_then(|v| v.parse::<u32>().ok())
             .filter(|n| *n > 0)
             .unwrap_or(DEFAULT_MAX_TOKENS);
-        Ok(AnthropicConfig {
+        let cfg = ProviderConfig {
             api_key,
             model,
             system_prompt: SYSTEM_PROMPT.into(),
             max_tokens,
-        })
+        };
+        let provider: Box<dyn Provider> = match kind {
+            ProviderKind::Anthropic => Box::new(AnthropicProvider),
+            ProviderKind::OpenAi => Box::new(OpenAiProvider::openai()),
+            ProviderKind::DeepSeek => Box::new(OpenAiProvider::deepseek()),
+        };
+        Ok((cfg, provider))
     }
 }
 
@@ -189,6 +201,13 @@ impl Default for AiService {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn active_provider_kind() -> ProviderKind {
+    std::env::var(PROVIDER_ENV)
+        .ok()
+        .and_then(|raw| ProviderKind::parse(&raw))
+        .unwrap_or(ProviderKind::Anthropic)
 }
 
 /// Wrap an `Arc<AiService>` so Tauri's `manage` can store it.

@@ -6,8 +6,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export interface AiStatus {
-  key_present: boolean;
+  /// Active provider — "anthropic", "openai", or "deepseek".
+  provider: string;
+  /// Model id (provider default if LOOM_AI_MODEL is unset).
   model: string;
+  /// True when the active provider's API key env var is populated.
+  key_present: boolean;
+  /// Name of the env var that holds the key. Surfaces in the empty-
+  /// state message so the user sees the right variable.
+  key_env: string;
 }
 
 export interface AiUsage {

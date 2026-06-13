@@ -431,15 +431,19 @@ export function DocumentSurface({
         <div className="loom-ai-panel">
           {!aiStatus?.key_present ? (
             <div className="loom-ai-empty">
-              <strong>ANTHROPIC_API_KEY not set.</strong>{" "}
-              <code>export ANTHROPIC_API_KEY=sk-…</code> in your shell rc,
-              then relaunch Loom.
+              <strong>{aiStatus?.key_env ?? "API key"} not set.</strong>{" "}
+              <code>export {aiStatus?.key_env ?? "API_KEY"}=…</code> in your
+              shell rc, then relaunch Loom. Switch providers via{" "}
+              <code>LOOM_AI_PROVIDER=anthropic|openai|deepseek</code>.
             </div>
           ) : (
             <>
               <div className="loom-ai-context">
-                model: <code>{aiStatus.model}</code> · context: this doc
-                (~{Math.ceil((editorRef.current?.view?.state.doc.length ?? 0) / 4)}{" "}
+                provider: <code>{aiStatus.provider}</code> · model:{" "}
+                <code>{aiStatus.model}</code> · context: this doc (~
+                {Math.ceil(
+                  (editorRef.current?.view?.state.doc.length ?? 0) / 4,
+                )}{" "}
                 tokens)
               </div>
               <textarea
