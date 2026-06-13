@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 
 import { findRunnableBlocks } from "./runnable_block";
-import { RUNNABLE_INFO_PATTERN } from "./config";
+import { CWD_ARG_PATTERN, RUNNABLE_INFO_PATTERN } from "./config";
 
 describe("RUNNABLE_INFO_PATTERN", () => {
   it("matches `<lang> run`", () => {
@@ -66,5 +66,48 @@ describe("findRunnableBlocks", () => {
 
   it("returns empty for documents with no fences", () => {
     expect(findRunnableBlocks("plain text only\n")).toEqual([]);
+  });
+
+  it("parses cwd= from an unquoted info-string arg", () => {
+    const src = ["```bash run cwd=/Users/me/proj", "ls", "```"].join("\n");
+    const out = findRunnableBlocks(src);
+    expect(out).toHaveLength(1);
+    expect(out[0]?.cwd).toBe("/Users/me/proj");
+  });
+
+  it("parses cwd= from a quoted path with spaces", () => {
+    const src = [
+      `\`\`\`bash run cwd="/Users/me/with spaces"`,
+      "ls",
+      "```",
+    ].join("\n");
+    const out = findRunnableBlocks(src);
+    expect(out).toHaveLength(1);
+    expect(out[0]?.cwd).toBe("/Users/me/with spaces");
+  });
+
+  it("leaves cwd undefined when not specified", () => {
+    const src = ["```bash run", "ls", "```"].join("\n");
+    const out = findRunnableBlocks(src);
+    expect(out[0]?.cwd).toBeUndefined();
+  });
+
+  it("leaves cwd undefined for static (non-runnable) blocks", () => {
+    const src = ["```bash", "ls", "```"].join("\n");
+    expect(findRunnableBlocks(src)).toEqual([]);
+  });
+});
+
+describe("CWD_ARG_PATTERN", () => {
+  it("matches an unquoted path", () => {
+    const m = "cwd=/a/b/c --verbose".match(CWD_ARG_PATTERN);
+    expect(m?.[3]).toBe("/a/b/c");
+  });
+  it("matches a quoted path with spaces", () => {
+    const m = `cwd="/a b/c"`.match(CWD_ARG_PATTERN);
+    expect(m?.[2]).toBe("/a b/c");
+  });
+  it("does not match when cwd is absent", () => {
+    expect("--foo --bar".match(CWD_ARG_PATTERN)).toBeNull();
   });
 });

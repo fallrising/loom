@@ -26,7 +26,7 @@ import {
   type DecorationSet,
 } from "@codemirror/view";
 
-import { CSS, RUNNABLE_INFO_PATTERN, STRINGS } from "./config";
+import { CSS, CWD_ARG_PATTERN, RUNNABLE_INFO_PATTERN, STRINGS } from "./config";
 
 export interface RunnableInfo {
   /// Line number (1-based) of the opening ```lang run fence.
@@ -37,6 +37,17 @@ export interface RunnableInfo {
   lang: string;
   /// The raw body between fences, no trailing newline.
   body: string;
+  /// Working directory to `cd` into before executing the body. Parsed from
+  /// `cwd=` in the info-string; `undefined` ⇒ inject as-is. Min-D-6 (B).
+  cwd: string | undefined;
+}
+
+function parseCwd(args: string): string | undefined {
+  const m = args.match(CWD_ARG_PATTERN);
+  if (!m) return undefined;
+  // Group 2 is the quoted body, group 3 is the unquoted form. Exactly
+  // one of them matches.
+  return m[2] ?? m[3];
 }
 
 /// Pure parser, exported so unit tests can hit it without the editor.
@@ -61,12 +72,14 @@ export function findRunnableBlocks(source: string): RunnableInfo[] {
     }
     if (runnable) {
       const lang = runnable[1] ?? "";
+      const args = (runnable[2] ?? "").trim();
       const body = lines.slice(i + 1, j).join("\n");
       out.push({
         fenceStartLine: i + 1,
         fenceEndLine: Math.min(j + 1, lines.length),
         lang,
         body,
+        cwd: parseCwd(args),
       });
     }
     i = j + 1;
@@ -74,11 +87,18 @@ export function findRunnableBlocks(source: string): RunnableInfo[] {
   return out;
 }
 
+export interface RunRequest {
+  lang: string;
+  body: string;
+  cwd: string | undefined;
+}
+
 class RunButtonWidget extends WidgetType {
   constructor(
     private readonly lang: string,
     private readonly body: string,
-    private readonly onRun: (info: { lang: string; body: string }) => void,
+    private readonly cwd: string | undefined,
+    private readonly onRun: (req: RunRequest) => void,
   ) {
     super();
   }
@@ -87,7 +107,8 @@ class RunButtonWidget extends WidgetType {
     return (
       other instanceof RunButtonWidget &&
       other.lang === this.lang &&
-      other.body === this.body
+      other.body === this.body &&
+      other.cwd === this.cwd
     );
   }
 
@@ -96,9 +117,10 @@ class RunButtonWidget extends WidgetType {
     wrap.className = CSS.runnableBlock;
     const btn = document.createElement("button");
     btn.className = CSS.runnableButton;
-    btn.textContent = `${STRINGS.runButton}  (${this.lang})`;
+    const cwdSuffix = this.cwd ? `  @ ${this.cwd}` : "";
+    btn.textContent = `${STRINGS.runButton}  (${this.lang})${cwdSuffix}`;
     btn.addEventListener("click", () => {
-      this.onRun({ lang: this.lang, body: this.body });
+      this.onRun({ lang: this.lang, body: this.body, cwd: this.cwd });
     });
     wrap.appendChild(btn);
     return wrap;
@@ -126,7 +148,7 @@ class OutputSectionWidget extends WidgetType {
 
 function buildDecorations(
   state: EditorState,
-  onRun: (info: { lang: string; body: string }) => void,
+  onRun: (req: RunRequest) => void,
 ): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
   const source = state.doc.toString();
@@ -139,7 +161,7 @@ function buildDecorations(
       openLine.from,
       openLine.from,
       Decoration.widget({
-        widget: new RunButtonWidget(block.lang, block.body, onRun),
+        widget: new RunButtonWidget(block.lang, block.body, block.cwd, onRun),
         side: -1,
         block: true,
       }),
@@ -158,7 +180,7 @@ function buildDecorations(
 }
 
 export function runnableBlockExtension(
-  onRun: (info: { lang: string; body: string }) => void,
+  onRun: (req: RunRequest) => void,
 ): Extension {
   return StateField.define<DecorationSet>({
     create(state) {

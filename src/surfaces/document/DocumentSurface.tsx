@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { Event as LoomEvent } from "../../contracts/Event";
 import type { FsChangeKind } from "../../contracts/FsChangeKind";
+import type { SessionId } from "../../contracts/SessionId";
 import * as ipc from "../../ipc";
 
 import * as doc from "./doc_ipc";
@@ -13,13 +14,31 @@ interface DocumentSurfaceProps {
   path: string;
   /// Notify the parent (App) when the user closes the document.
   onClose: () => void;
+  /// First step of D-6's execution-target resolution chain (minimal):
+  /// the currently-active terminal session, if any. Without `run_in`
+  /// frontmatter or a `triggers` edge, this is the implicit target.
+  /// Null ⇒ ▶ shows a "spawn a terminal first" toast.
+  activeTerminalId: SessionId | null;
 }
 
 type ConflictState =
   | { kind: "none" }
   | { kind: "pending"; lastSeenHash: string };
 
-export function DocumentSurface({ path, onClose }: DocumentSurfaceProps) {
+export function DocumentSurface({
+  path,
+  onClose,
+  activeTerminalId,
+}: DocumentSurfaceProps) {
+  // The current activeTerminalId can change after the editor has been
+  // created (user clicks "kill" then "spawn shell" again). The editor's
+  // onRun closure captures it once, so keep an up-to-date ref the handler
+  // dereferences at fire time.
+  const activeTerminalRef = useRef<SessionId | null>(activeTerminalId);
+  useEffect(() => {
+    activeTerminalRef.current = activeTerminalId;
+  }, [activeTerminalId]);
+
   const hostRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<EditorHandle | null>(null);
   const dirtyRef = useRef(false);
@@ -102,9 +121,33 @@ export function DocumentSurface({ path, onClose }: DocumentSurfaceProps) {
           onSave: () => {
             void save();
           },
-          onRun: (info) => {
-            flash(
-              `▶ ${info.lang} block — would route via run_in/triggers edge to a terminal (C4 work)`,
+          onRun: (req) => {
+            const target = activeTerminalRef.current;
+            if (!target) {
+              flash("no active terminal — click 'spawn shell' first");
+              return;
+            }
+            // Shell line-discipline expects CR (\r) to mean "submit a
+            // command." Map every \n in the body to \r, append a final
+            // \r so the last (and possibly only) line runs, and prepend
+            // `cd <cwd>\r` when the block specified one (Min-D-6 B).
+            //
+            // Single-quoting the cwd lets the user pass paths with shell
+            // metacharacters safely. If the user wrote `cwd="…"` we
+            // already stripped the surrounding quotes; here we re-wrap
+            // in single quotes for shell safety. Embedded single quotes
+            // are escaped using the standard `'\''` idiom.
+            const cdPrefix = req.cwd
+              ? `cd '${req.cwd.replace(/'/g, "'\\''")}'\r`
+              : "";
+            const payload = cdPrefix + req.body.replace(/\n/g, "\r") + "\r";
+            ipc.writeStdin(target, payload).then(
+              () => {
+                const preview = req.body.split("\n", 1)[0]?.slice(0, 60) ?? "";
+                const where = req.cwd ? ` @ ${req.cwd}` : "";
+                flash(`▶ injected → ${target}${where}: ${preview}`);
+              },
+              (e) => flash(`inject failed: ${String(e)}`),
             );
           },
           onRefClick: (hit) => {

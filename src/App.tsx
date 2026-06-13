@@ -170,6 +170,7 @@ export function App() {
             <DocumentSurface
               path={docPath}
               onClose={() => setDocPath(null)}
+              activeTerminalId={sessionId}
             />
           </div>
         )}

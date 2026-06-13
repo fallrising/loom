@@ -9,7 +9,7 @@ A short plan with a block-id so it can be cited elsewhere. ^plan-2026-q2
 
 The build step below is a runnable block (C2 surface renders the ▶ button).
 
-```bash run
+```bash run cwd=/Users/me/path/to/loom
 cargo test -p loom-contracts
 ```
 

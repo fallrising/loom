@@ -6,10 +6,16 @@
 /// A fenced code block becomes runnable iff the info-string starts with a
 /// language tag followed by the literal `run` token.
 ///
-///   ```bash run        ← runnable
-///   ```bash            ← static
-///   ```bash run --foo  ← runnable; extra tokens preserved as args
+///   ```bash run                    ← runnable
+///   ```bash                        ← static
+///   ```bash run --foo              ← runnable; extra tokens preserved as args
+///   ```bash run cwd=/path/to/repo  ← runnable; sets target working dir
 export const RUNNABLE_INFO_PATTERN = /^([A-Za-z0-9_-]+)\s+run(\s+.*)?$/;
+
+/// Within a runnable block's args, recognize `cwd=...`. The path may be
+/// quoted (`cwd="/path with spaces"`) or unquoted (`cwd=/no/spaces`).
+/// First match wins, even if the user wrote `cwd=` more than once.
+export const CWD_ARG_PATTERN = /\bcwd=("([^"]*)"|(\S+))/;
 
 /// Block-id lives at the end of a line as ` ^block-id`. Obsidian-compatible.
 export const BLOCK_ID_PATTERN = /\s\^([A-Za-z0-9-_]+)\s*$/;

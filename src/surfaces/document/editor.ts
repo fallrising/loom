@@ -11,7 +11,7 @@ import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView, keymap } from "@codemirror/view";
 
 import { blockIdExtension } from "./block_id";
-import { runnableBlockExtension } from "./runnable_block";
+import { runnableBlockExtension, type RunRequest } from "./runnable_block";
 
 export interface CreateEditorArgs {
   parent: HTMLElement;
@@ -19,7 +19,7 @@ export interface CreateEditorArgs {
   onChange: (next: string) => void;
   /// Cmd/Ctrl+S keybinding.
   onSave: () => void;
-  onRun: (info: { lang: string; body: string }) => void;
+  onRun: (req: RunRequest) => void;
   onRefClick: (hit: { file: string; id: string }) => void;
 }
 
