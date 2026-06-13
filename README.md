@@ -5,8 +5,35 @@ edges are the routing table.
 
 ## Status
 
-A0 — contracts, schema, and scaffolding only. No PTY, no fs, no AI yet.
-See `plans/A0-plan.md` and `FREEZE.md`.
+Working build. Canvas, terminals, documents, AI bridge, persistence — all
+wired end-to-end. `npm run tauri:dev` opens the desktop shell.
+
+| Track | State | Notes |
+|---|---|---|
+| A0 contracts + scaffold | ✅ | frozen — see `FREEZE.md` |
+| B1 pty_manager | ✅ | ring buffer, re-attach, session_store |
+| B2 fs_watcher | ✅ | echo-loop guard, TTL cleanup |
+| B4 ai_bridge | ✅ | streaming + `LOOM_AI_PROVIDER` = anthropic \| openai \| deepseek |
+| C2 Document surface | ✅ | CodeMirror 6, runnable blocks, output sections |
+| C3 Canvas surface | ✅ | react-flow, three edge kinds rendered |
+| C4 (min) | ✅ | ▶ injects into active terminal; Pin snapshots output |
+| D-4 sidecar | ✅ | `.loom/canvas.json` as main data |
+| D-6 run_in | ✅ | frontmatter → synthetic triggers edge |
+| B3 mcp + gate | ⏳ | next candidate |
+| C4 full (context preview, gate UI) | ⏳ | |
+| D1 plugin runtime / D2 inbox | ⏳ | |
+
+## Run it
+
+```sh
+# desktop shell (PTY, fs, AI, canvas)
+npm run tauri:dev
+
+# AI provider selection (default: anthropic)
+export LOOM_AI_PROVIDER=anthropic     # or openai | deepseek
+export ANTHROPIC_API_KEY=sk-…          # or OPENAI_API_KEY / DEEPSEEK_API_KEY
+export LOOM_AI_MODEL=claude-sonnet-4-6 # optional override
+```
 
 ## Layout
 
@@ -53,6 +80,12 @@ non-empty, the contracts changed without a RFC.
 
 ## Next tracks
 
-Read `00-orchestration-master.md` (in the design doc set, not in repo) for the
-task DAG. The recommended Wave-1 start is B1 + B2 + C1 — the smallest closed
-loop that proves the two P0 risks (re-attach fidelity, fs echo loop).
+Read `00-orchestration-master.md` (in the design doc set, not in repo) for
+the task DAG. Wave-1 (B1 + B2 + the smallest closed loop proving the two P0
+risks — re-attach fidelity and fs echo loop) is complete. Open candidates:
+
+- **C4 full** — `context_for` edge → AI context assembly; gate UI for
+  AI-originated writes.
+- **B3** — local MCP host + per-node capability tokens + approve-gate
+  engine. Required before AI can safely `inject_command`.
+- **D1 + D2** — plugin runtime + inbox reference plugin.
