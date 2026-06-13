@@ -34,6 +34,11 @@ rusqlite = { workspace = true }
 notify = { workspace = true }
 blake3 = { workspace = true }
 
+# B4 (ai/)
+reqwest = { workspace = true }
+futures-util = { workspace = true }
+tokio-util = { workspace = true }
+
 # V (vertical slice): Tauri desktop shell.
 tauri = { workspace = true }
 tracing-subscriber = { workspace = true }

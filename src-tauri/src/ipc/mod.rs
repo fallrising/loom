@@ -6,6 +6,7 @@
 //! still be exercised by integration tests and by the CLI examples
 //! without ever pulling in webview machinery.
 
+pub mod ai_commands;
 pub mod commands;
 pub mod doc_commands;
 pub mod sinks;

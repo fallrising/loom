@@ -50,6 +50,10 @@ export interface EditorHandle {
   /// immediately after the runnable block's closing fence, then clear
   /// the capture. Returns metadata about what happened.
   pinOutput: (bodyKey: string) => PinResult;
+  /// Insert `text` at the current cursor position and move the cursor
+  /// to the end of what was inserted. Used by the AI streaming path so
+  /// successive chunks pile up in the right place.
+  insertAtCursor: (text: string) => void;
   destroy: () => void;
 }
 
@@ -148,6 +152,14 @@ export function createEditor(args: CreateEditorArgs): EditorHandle {
     },
     pinOutput(bodyKey) {
       return pinOutputImpl(bodyKey);
+    },
+    insertAtCursor(text) {
+      const cursor = view.state.selection.main.to;
+      view.dispatch({
+        changes: { from: cursor, insert: text },
+        selection: { anchor: cursor + text.length },
+        scrollIntoView: true,
+      });
     },
     destroy() {
       view.destroy();

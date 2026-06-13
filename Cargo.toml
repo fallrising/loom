@@ -28,6 +28,11 @@ async-trait        = "0.1"
 notify             = "8"
 blake3             = "1"
 
+# B4: AI bridge — HTTP + SSE for Anthropic API
+reqwest            = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+futures-util       = "0.3"
+tokio-util         = "0.7"
+
 # V (vertical slice): Tauri shell connecting B1/B2 to a real window.
 tauri              = { version = "2", features = [] }
 tauri-build        = { version = "2", features = [] }

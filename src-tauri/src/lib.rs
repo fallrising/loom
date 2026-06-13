@@ -12,11 +12,13 @@ pub mod session_store;
 // B2 (P0 risk #2 — fs echo-loop / save-doesn't-overwrite)
 pub mod fs;
 
+// B4 (AI bridge — Anthropic streaming completion)
+pub mod ai;
+
 // V (vertical slice): Tauri shell wiring B1/B2 to a real window.
 pub mod ipc;
 
 // B3 appends `pub mod mcp;` and `pub mod gate;`.
-// B4 appends `pub mod ai;`.
 // D1 appends `pub mod plugin;`.
 
 use std::sync::Arc;
@@ -78,6 +80,9 @@ pub fn run() {
                 svc: doc_svc,
                 vault_root,
             });
+            handle.manage(ipc::ai_commands::AiAppState {
+                svc: Arc::new(ai::AiService::new()),
+            });
 
             Ok(())
         })
@@ -101,6 +106,9 @@ pub fn run() {
             ipc::doc_commands::doc_check_conflict,
             ipc::doc_commands::canvas_read,
             ipc::doc_commands::canvas_write,
+            ipc::ai_commands::ai_status,
+            ipc::ai_commands::ai_ask,
+            ipc::ai_commands::ai_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Loom");

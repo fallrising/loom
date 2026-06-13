@@ -5,6 +5,7 @@ import type { FsChangeKind } from "../../contracts/FsChangeKind";
 import type { SessionId } from "../../contracts/SessionId";
 import * as ipc from "../../ipc";
 
+import * as ai from "./ai_ipc";
 import * as doc from "./doc_ipc";
 import { createEditor, type EditorHandle } from "./editor";
 import { readRunIn } from "./frontmatter";
@@ -82,10 +83,111 @@ export function DocumentSurface({
   const [conflict, setConflict] = useState<ConflictState>({ kind: "none" });
   const [toast, setToast] = useState<string | null>(null);
 
+  // AI panel
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiStatus, setAiStatus] = useState<ai.AiStatus | null>(null);
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiRequestId, setAiRequestId] = useState<string | null>(null);
+  const aiRequestIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    aiRequestIdRef.current = aiRequestId;
+  }, [aiRequestId]);
+
   // Flash a toast for a few seconds.
   const flash = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast((t) => (t === msg ? null : t)), 3000);
+  };
+
+  // Pull AI status (key present, model) on mount.
+  useEffect(() => {
+    void (async () => {
+      try {
+        setAiStatus(await ai.aiStatus());
+      } catch {
+        /* ignore — UI handles null status */
+      }
+    })();
+  }, []);
+
+  // Listen for streamed AI chunks targeted at *our* in-flight request.
+  useEffect(() => {
+    let alive = true;
+    let off: (() => void) | undefined;
+    void (async () => {
+      const unlisten = await ai.onAiEvent((ev) => {
+        if (ev.request_id !== aiRequestIdRef.current) return;
+        switch (ev.kind) {
+          case "started":
+            // Open a quoted scaffold the streamer can pile into. The
+            // cursor lands at the line below `> 🤖`, ready to receive
+            // text chunks.
+            editorRef.current?.insertAtCursor("\n\n> 🤖 ");
+            break;
+          case "text":
+            // Insert raw delta. Newlines become `\n` continuations of
+            // the quoted block; users can clean up after.
+            editorRef.current?.insertAtCursor(
+              ev.delta.replace(/\n/g, "\n> "),
+            );
+            break;
+          case "done":
+            editorRef.current?.insertAtCursor(
+              `\n\n_(input ${ev.usage.input_tokens}, output ${ev.usage.output_tokens}` +
+                (ev.usage.cache_read_input_tokens > 0
+                  ? `, cache hit ${ev.usage.cache_read_input_tokens}`
+                  : "") +
+                `)_\n\n`,
+            );
+            setAiRequestId(null);
+            flash("AI done");
+            break;
+          case "error":
+            editorRef.current?.insertAtCursor(
+              `\n\n_(AI error: ${ev.message})_\n\n`,
+            );
+            setAiRequestId(null);
+            break;
+          case "cancelled":
+            editorRef.current?.insertAtCursor("\n\n_(cancelled)_\n\n");
+            setAiRequestId(null);
+            break;
+        }
+      });
+      if (!alive) {
+        unlisten();
+        return;
+      }
+      off = unlisten;
+    })();
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, []);
+
+  const submitAiPrompt = async () => {
+    if (!aiStatus?.key_present) return;
+    if (!aiPrompt.trim()) return;
+    if (aiRequestId) return;
+    try {
+      const view = editorRef.current?.view;
+      const docText = view ? view.state.doc.toString() : "";
+      const id = await ai.aiAsk(aiPrompt, docText || null);
+      setAiRequestId(id);
+      setAiPrompt("");
+    } catch (e) {
+      flash(`AI request failed: ${String(e)}`);
+    }
+  };
+
+  const cancelAi = async () => {
+    if (!aiRequestId) return;
+    try {
+      await ai.aiCancel(aiRequestId);
+    } catch {
+      /* ignore */
+    }
   };
 
   // Save through the backend. Returns true iff bytes hit disk.
@@ -316,9 +418,60 @@ export function DocumentSurface({
         <button onClick={() => void save(conflict.kind === "pending")}>
           save
         </button>
+        <button
+          onClick={() => setAiOpen((v) => !v)}
+          className={aiOpen ? "loom-ai-toggle open" : "loom-ai-toggle"}
+        >
+          🤖 ask AI
+        </button>
         <button onClick={onClose}>close</button>
         {toast && <span className="document-toast">{toast}</span>}
       </div>
+      {aiOpen && (
+        <div className="loom-ai-panel">
+          {!aiStatus?.key_present ? (
+            <div className="loom-ai-empty">
+              <strong>ANTHROPIC_API_KEY not set.</strong>{" "}
+              <code>export ANTHROPIC_API_KEY=sk-…</code> in your shell rc,
+              then relaunch Loom.
+            </div>
+          ) : (
+            <>
+              <div className="loom-ai-context">
+                model: <code>{aiStatus.model}</code> · context: this doc
+                (~{Math.ceil((editorRef.current?.view?.state.doc.length ?? 0) / 4)}{" "}
+                tokens)
+              </div>
+              <textarea
+                className="loom-ai-prompt nodrag"
+                placeholder="Ask the AI to expand, revise, or annotate this document. Cmd+Enter to send."
+                value={aiPrompt}
+                onChange={(e) => setAiPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    void submitAiPrompt();
+                  }
+                }}
+                disabled={aiRequestId !== null}
+                rows={3}
+              />
+              <div className="loom-ai-actions">
+                {aiRequestId ? (
+                  <button onClick={() => void cancelAi()}>cancel</button>
+                ) : (
+                  <button
+                    onClick={() => void submitAiPrompt()}
+                    disabled={!aiPrompt.trim()}
+                  >
+                    send (⌘↵)
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
       {conflict.kind === "pending" && (
         <div className={CSS.conflictBanner}>
           <div>

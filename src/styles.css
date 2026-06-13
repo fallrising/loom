@@ -327,6 +327,70 @@ button:disabled {
   gap: 6px;
 }
 
+/* AI panel */
+.loom-ai-toggle {
+  background: #2a2a3a;
+  border-color: #3a3a4a;
+}
+
+.loom-ai-toggle.open {
+  background: #3a3a5a;
+  border-color: #5a5a8a;
+  color: #ffffff;
+}
+
+.loom-ai-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  background: #14141c;
+  border-bottom: 1px solid #2c2c3c;
+  font-size: 12px;
+}
+
+.loom-ai-empty {
+  color: #c0c0d0;
+}
+
+.loom-ai-empty code {
+  background: #0a0a0a;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+}
+
+.loom-ai-context {
+  color: #8a8a9a;
+  font-size: 11px;
+}
+
+.loom-ai-context code {
+  color: #b0b0d0;
+}
+
+.loom-ai-prompt {
+  width: 100%;
+  background: #0a0a14;
+  color: #e6e6f0;
+  border: 1px solid #3a3a4a;
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-family: ui-sans-serif, -apple-system, sans-serif;
+  font-size: 13px;
+  resize: vertical;
+}
+
+.loom-ai-prompt:focus {
+  outline: none;
+  border-color: #5a5a8a;
+}
+
+.loom-ai-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
 /* canvas */
 .canvas-host {
   flex: 1;
