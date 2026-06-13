@@ -444,6 +444,57 @@ button:disabled {
   box-shadow: 0 4px 14px rgba(60, 100, 200, 0.4);
 }
 
+.loom-name-button {
+  background: transparent;
+  color: #b0d0ff;
+  border: 1px dashed #3a4a6a;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  cursor: pointer;
+}
+
+.loom-name-button:hover {
+  background: #1a2a4a;
+  border-color: #5a7aaa;
+  color: #ffffff;
+}
+
+.loom-name-input {
+  background: #0a0a0a;
+  color: #b0d0ff;
+  border: 1px solid #3a4a6a;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  width: 100px;
+}
+
+/* run_in match status badge on document node headers */
+.loom-runin-status {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.loom-runin-status.matched {
+  background: #1a3a1f;
+  color: #a0e0b0;
+  border-color: #2a5a30;
+}
+
+.loom-runin-status.unmatched {
+  background: #3a2a14;
+  color: #f0c8a0;
+  border-color: #6a4020;
+}
+
 .loom-canvas-tombstone {
   background: #1c1414;
   border-color: #4a2a2a;

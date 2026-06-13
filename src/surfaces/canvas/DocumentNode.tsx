@@ -16,7 +16,15 @@ export interface DocumentNodeData {
   /// for the Pin button (TDD §8 step 5, not yet implemented). We keep
   /// the data flowing so that when Pin lands it's a one-line wire-up.
   feedingTerminalIds: SessionId[];
+  /// Current `run_in:` frontmatter value (null if absent / empty), and
+  /// whether it resolves to a known terminal. Surfaces the D-6 step 1
+  /// state to the user so they know when to rename a terminal.
+  runInName: string | null;
+  runInMatched: boolean;
   onClose: () => void;
+  /// Forwarded to DocumentSurface so the canvas can materialize a
+  /// synthetic triggers edge per D-6 step 1.
+  onRunInChange?: (name: string | null) => void;
 }
 
 export function DocumentNode({ data }: NodeProps) {
@@ -34,6 +42,21 @@ export function DocumentNode({ data }: NodeProps) {
       <div className={CSS.nodeHeader}>
         <strong>document</strong>
         <span className="sid">{d.path}</span>
+        {d.runInName && (
+          <span
+            className={`loom-runin-status ${
+              d.runInMatched ? "matched" : "unmatched"
+            }`}
+            title={
+              d.runInMatched
+                ? `▶ routes via run_in: ${d.runInName}`
+                : `no terminal named "${d.runInName}" — rename one to match`
+            }
+          >
+            run_in: {d.runInName}{" "}
+            {d.runInMatched ? "→ matched" : "→ no match"}
+          </span>
+        )}
       </div>
       {/* `nodrag nowheel` so editor input, selection, and scrolling go
           to CodeMirror instead of the canvas drag layer. */}
@@ -42,6 +65,7 @@ export function DocumentNode({ data }: NodeProps) {
           path={d.path}
           onClose={d.onClose}
           activeTerminalId={d.triggersTarget}
+          onRunInChange={d.onRunInChange}
         />
       </div>
       {/* Right handle emits `triggers` to a terminal. */}

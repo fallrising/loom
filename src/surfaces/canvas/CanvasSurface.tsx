@@ -103,6 +103,12 @@ function CanvasInner({
   // effect bails until then so we don't immediately overwrite the
   // sidecar with an empty canvas on first frame.
   const [hydrated, setHydrated] = useState(false);
+  // docNodeId → `run_in:` frontmatter value. Updated by DocumentSurface
+  // via onRunInChange; consumed by the synthetic-edges effect below to
+  // materialize D-6 step 1's triggers edge.
+  const [runInMap, setRunInMap] = useState<Map<string, string | null>>(
+    () => new Map(),
+  );
 
   // "Most recently added live terminal" is the implicit D-6 fallback.
   const activeTerminalId: SessionId | null = useMemo(() => {
@@ -195,6 +201,32 @@ function CanvasInner({
     [removeNode],
   );
 
+  /// Rename a terminal (live) or tombstone. The optional name is used by
+  /// the D-6 chain step 1: a document's `run_in: <name>` frontmatter
+  /// resolves to the live (or about-to-be-restarted) terminal with the
+  /// matching name.
+  const renameTerminal = useCallback(
+    (nodeId: string, name: string | null) => {
+      setNodes((prev) =>
+        prev.map((n) => {
+          if (n.id !== nodeId) return n;
+          if (n.type === "terminal") {
+            return { ...n, data: { ...n.data, name } };
+          }
+          if (n.type === "tombstone") {
+            const d = n.data as { was?: Record<string, unknown> };
+            return {
+              ...n,
+              data: { ...n.data, was: { ...(d.was ?? {}), name } },
+            };
+          }
+          return n;
+        }),
+      );
+    },
+    [],
+  );
+
   /// Replace a tombstone with a fresh live terminal, reusing the old
   /// session's cwd/cmd/shell. Any edges pointing at the tombstone are
   /// rewritten to point at the new session — so a doc that was wired to
@@ -202,7 +234,12 @@ function CanvasInner({
   const restartTombstone = useCallback(
     async (
       tombNodeId: string,
-      was: { cwd: string; cmd: string | null; shell: string },
+      was: {
+        cwd: string;
+        cmd: string | null;
+        shell: string;
+        name?: string | null;
+      },
     ) => {
       try {
         const newSid = await ipc.spawnPty({
@@ -234,8 +271,11 @@ function CanvasInner({
                 cwd: was.cwd,
                 cmd: was.cmd,
                 shell: was.shell,
+                name: was.name ?? null,
                 onKill: () => void killTerminal(newSid),
                 onClose: () => closeTerminal(newSid, newNodeId),
+                onRename: (next: string | null) =>
+                  renameTerminal(newNodeId, next),
               },
             };
           }),
@@ -254,7 +294,7 @@ function CanvasInner({
         console.error("restart failed", e);
       }
     },
-    [closeTerminal, killTerminal],
+    [closeTerminal, killTerminal, renameTerminal],
   );
 
   // Track refs so `useEffect`-spawned callbacks always read the latest
@@ -301,15 +341,28 @@ function CanvasInner({
         } catch {
           /* fall back to defaults */
         }
-        const was = meta
-          ? { cwd: meta.cwd, cmd: meta.cmd, shell: meta.shell }
-          : { cwd: "~", cmd: null, shell: "/bin/sh" };
         setNodes((prev) =>
           prev.map((n) => {
             if (n.type !== "terminal") return n;
-            const data = n.data as { sessionId?: SessionId };
+            const data = n.data as {
+              sessionId?: SessionId;
+              name?: string | null;
+            };
             if (data.sessionId !== ev.session_id) return n;
             const tombId = n.id;
+            const was = meta
+              ? {
+                  cwd: meta.cwd,
+                  cmd: meta.cmd,
+                  shell: meta.shell,
+                  name: data.name ?? null,
+                }
+              : {
+                  cwd: "~",
+                  cmd: null,
+                  shell: "/bin/sh",
+                  name: data.name ?? null,
+                };
             return {
               ...n,
               type: "tombstone",
@@ -362,6 +415,8 @@ function CanvasInner({
               triggersTarget: null,
               feedingTerminalIds: [],
               onClose: () => closeDocument(s.id),
+              onRunInChange: (name: string | null) =>
+                onRunInChange(s.id, name),
             },
             style: NODE_SIZE.document,
           };
@@ -396,6 +451,8 @@ function CanvasInner({
   // Debounced save: whenever nodes or edges change after hydration,
   // serialize and write back to `.loom/canvas.json`. 500 ms is short
   // enough to feel "live" yet long enough to coalesce drag streams.
+  // Synthetic edges (materialized from `run_in:` frontmatter, see below)
+  // are filtered out by `serializeEdges` so they never touch disk.
   useEffect(() => {
     if (!hydrated) return;
     const handle = window.setTimeout(() => {
@@ -411,6 +468,89 @@ function CanvasInner({
     }, 500);
     return () => window.clearTimeout(handle);
   }, [hydrated, nodes, edges]);
+
+  // D-6 step 1: materialize each `run_in: <name>` from a document's
+  // frontmatter as a synthetic `triggers` edge from the document node
+  // to the live terminal node carrying that name. Re-runs whenever the
+  // run_in map, nodes (their names), or live terminals change.
+  //
+  // Synthetic edges are tagged with `data.synthetic = true` so:
+  //   - `serializeEdges` filters them out (frontmatter is the on-disk
+  //     truth; we recompute on every load).
+  //   - `triggersTargetFor` sees them first (we put them at the front of
+  //     the edges array) so they outrank a user-drawn triggers edge,
+  //     matching the chain order in TDD §5.2.
+  useEffect(() => {
+    setEdges((prev) => {
+      const userEdges = prev.filter(
+        (e) => !(e.data as unknown as LoomEdgeData & { synthetic?: boolean })?.synthetic,
+      );
+      // Build name → live terminal node-id.
+      const nameToNodeId = new Map<string, string>();
+      for (const n of nodes) {
+        if (n.type !== "terminal") continue;
+        const d = n.data as { name?: string | null };
+        if (d.name) nameToNodeId.set(d.name, n.id);
+      }
+      const synthetic: Edge[] = [];
+      runInMap.forEach((name, docId) => {
+        if (!name) return;
+        const targetId = nameToNodeId.get(name);
+        if (!targetId) return;
+        const styling = edgeStyleFor("triggers");
+        synthetic.push({
+          id: `e-runin-${docId}`,
+          source: docId,
+          // Documents have a `triggers` source handle on the right (id
+          // "out"), terminals a `triggers` target on the left (id "in").
+          // Skipping these on a multi-handle node silently drops the edge.
+          sourceHandle: "out",
+          target: targetId,
+          targetHandle: "in",
+          type: "default",
+          style: { ...styling.style, strokeDasharray: "6 4" },
+          markerEnd: styling.markerEnd,
+          label: `${styling.label} via run_in`,
+          labelStyle: { fill: "#e6e6e6", fontSize: 11 },
+          labelBgStyle: { fill: "#161616" },
+          data: { kind: "triggers", synthetic: true },
+        });
+      });
+      // No change? Return prev so we don't churn the save effect.
+      const prevSyntheticIds = prev
+        .filter(
+          (e) => (e.data as unknown as LoomEdgeData & { synthetic?: boolean })?.synthetic,
+        )
+        .map((e) => `${e.id}|${e.source}|${e.target}`)
+        .sort();
+      const nextSyntheticIds = synthetic
+        .map((e) => `${e.id}|${e.source}|${e.target}`)
+        .sort();
+      if (
+        prevSyntheticIds.length === nextSyntheticIds.length &&
+        prevSyntheticIds.every((v, i) => v === nextSyntheticIds[i])
+      ) {
+        return prev;
+      }
+      // Synthetic edges go first so `triggersTargetFor` picks them ahead
+      // of any user-drawn `triggers` edge from the same source.
+      return [...synthetic, ...userEdges];
+    });
+  }, [runInMap, nodes]);
+
+  const onRunInChange = useCallback(
+    (docNodeId: string, name: string | null) => {
+      setRunInMap((prev) => {
+        const existing = prev.get(docNodeId) ?? null;
+        if (existing === name) return prev;
+        const next = new Map(prev);
+        if (name === null) next.delete(docNodeId);
+        else next.set(docNodeId, name);
+        return next;
+      });
+    },
+    [],
+  );
 
   // Spawn a new terminal node when the App signals.
   useEffect(() => {
@@ -447,8 +587,11 @@ function CanvasInner({
               cwd: meta?.cwd ?? cwd,
               cmd: meta?.cmd ?? null,
               shell: meta?.shell ?? "/bin/sh",
+              name: null,
               onKill: () => void killTerminal(sid),
               onClose: () => closeTerminal(sid, nodeId),
+              onRename: (next: string | null) =>
+                renameTerminal(nodeId, next),
             },
             style: NODE_SIZE.terminal,
           },
@@ -463,7 +606,7 @@ function CanvasInner({
     return () => {
       cancelled = true;
     };
-  }, [addTerminalAt, closeTerminal, killTerminal, onConsumedAdd]);
+  }, [addTerminalAt, closeTerminal, killTerminal, onConsumedAdd, renameTerminal]);
 
   // Add a document node when the App signals.
   useEffect(() => {
@@ -486,6 +629,8 @@ function CanvasInner({
           triggersTarget: triggersTargetForRef.current(nodeId),
           feedingTerminalIds: feedersForRef.current(nodeId),
           onClose: () => closeDocument(nodeId),
+          onRunInChange: (name: string | null) =>
+            onRunInChange(nodeId, name),
         },
         style: NODE_SIZE.document,
       },
@@ -506,23 +651,40 @@ function CanvasInner({
   // loop. We bail out and return the previous array reference when the
   // resolved values are equal to what's already stored.
   useEffect(() => {
+    // Build name→nodeId once per effect run for the runIn status check.
+    const nameToNodeId = new Map<string, string>();
+    for (const n of nodes) {
+      if (n.type !== "terminal") continue;
+      const d = n.data as { name?: string | null };
+      if (d.name) nameToNodeId.set(d.name, n.id);
+    }
     setNodes((prev) => {
       let changed = false;
       const next = prev.map((n) => {
         if (n.type !== "document") return n;
         const newTarget = triggersTargetFor(n.id);
         const newFeeders = feedersFor(n.id);
+        const newRunInName = runInMap.get(n.id) ?? null;
+        const newRunInMatched =
+          newRunInName !== null && nameToNodeId.has(newRunInName);
         const oldData = n.data as {
           triggersTarget?: SessionId | null;
           feedingTerminalIds?: SessionId[];
+          runInName?: string | null;
+          runInMatched?: boolean;
         };
         const oldTarget = oldData.triggersTarget ?? null;
         const oldFeeders = oldData.feedingTerminalIds ?? [];
+        const oldRunInName = oldData.runInName ?? null;
+        const oldRunInMatched = oldData.runInMatched ?? false;
         const targetSame = oldTarget === newTarget;
         const feedersSame =
           oldFeeders.length === newFeeders.length &&
           oldFeeders.every((v, i) => v === newFeeders[i]);
-        if (targetSame && feedersSame) return n;
+        const runInSame =
+          oldRunInName === newRunInName &&
+          oldRunInMatched === newRunInMatched;
+        if (targetSame && feedersSame && runInSame) return n;
         changed = true;
         return {
           ...n,
@@ -530,12 +692,14 @@ function CanvasInner({
             ...n.data,
             triggersTarget: newTarget,
             feedingTerminalIds: newFeeders,
+            runInName: newRunInName,
+            runInMatched: newRunInMatched,
           },
         };
       });
       return changed ? next : prev;
     });
-  }, [triggersTargetFor, feedersFor]);
+  }, [triggersTargetFor, feedersFor, runInMap, nodes]);
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     setNodes((nds) => applyNodeChanges(changes, nds));

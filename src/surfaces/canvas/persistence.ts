@@ -37,6 +37,9 @@ interface SidecarTombstoneWas {
   cwd: string;
   cmd: string | null;
   shell: string;
+  /// Optional user-given name carried through restart so doc frontmatter
+  /// `run_in:` keeps resolving after the user kills and re-spawns.
+  name?: string | null;
 }
 
 interface SidecarDocumentKind {
@@ -106,6 +109,7 @@ interface TerminalDataLike {
   cwd?: string;
   cmd?: string | null;
   shell?: string;
+  name?: string | null;
 }
 
 interface TombstoneDataLike {
@@ -148,6 +152,7 @@ export function serializeNodes(nodes: Node[]): SidecarNode[] {
             cwd: d.cwd,
             cmd: d.cmd ?? null,
             shell: d.shell,
+            name: d.name ?? null,
           },
         },
       });
@@ -167,9 +172,14 @@ export function serializeNodes(nodes: Node[]): SidecarNode[] {
 export function serializeEdges(edges: Edge[]): SidecarEdge[] {
   const out: SidecarEdge[] = [];
   for (const e of edges) {
-    const kind = (e.data as { kind?: EdgeKind } | undefined)?.kind;
-    if (!kind) continue;
-    out.push({ id: e.id, from: e.source, to: e.target, kind });
+    const d = e.data as
+      | { kind?: EdgeKind; synthetic?: boolean }
+      | undefined;
+    // Synthetic edges are recomputed from `run_in:` frontmatter on every
+    // load; persisting them would just duplicate the markdown's intent.
+    if (d?.synthetic) continue;
+    if (!d?.kind) continue;
+    out.push({ id: e.id, from: e.source, to: e.target, kind: d.kind });
   }
   return out;
 }

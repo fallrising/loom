@@ -7,6 +7,7 @@ import * as ipc from "../../ipc";
 
 import * as doc from "./doc_ipc";
 import { createEditor, type EditorHandle } from "./editor";
+import { readRunIn } from "./frontmatter";
 import { blockKey } from "./runnable_block";
 import { STRINGS, CSS } from "./config";
 
@@ -20,6 +21,10 @@ interface DocumentSurfaceProps {
   /// frontmatter or a `triggers` edge, this is the implicit target.
   /// Null ⇒ ▶ shows a "spawn a terminal first" toast.
   activeTerminalId: SessionId | null;
+  /// Reports the current `run_in:` frontmatter value upstream so the
+  /// canvas can materialize a synthetic `triggers` edge (D-6 step 1).
+  /// Fires on load and on subsequent edits.
+  onRunInChange?: (name: string | null) => void;
 }
 
 type ConflictState =
@@ -30,7 +35,21 @@ export function DocumentSurface({
   path,
   onClose,
   activeTerminalId,
+  onRunInChange,
 }: DocumentSurfaceProps) {
+  // Track the latest reported run_in so we only fire onRunInChange when
+  // it actually changes (frontmatter edits typically don't touch it).
+  const lastRunInRef = useRef<string | null>(null);
+  const onRunInChangeRef = useRef<typeof onRunInChange>(onRunInChange);
+  useEffect(() => {
+    onRunInChangeRef.current = onRunInChange;
+  }, [onRunInChange]);
+  const reportRunIn = (source: string) => {
+    const next = readRunIn(source);
+    if (next === lastRunInRef.current) return;
+    lastRunInRef.current = next;
+    onRunInChangeRef.current?.(next);
+  };
   // The current activeTerminalId can change after the editor has been
   // created (user clicks "kill" then "spawn shell" again). The editor's
   // onRun closure captures it once, so keep an up-to-date ref the handler
@@ -118,16 +137,21 @@ export function DocumentSurface({
         if (!host) return;
         onDiskHashRef.current = snap.on_disk_hash;
         void doc.docOpen(path, snap.on_disk_hash);
+        // Report the initial run_in before the user has touched anything.
+        reportRunIn(snap.content);
 
         const handle = createEditor({
           parent: host,
           initialContent: snap.content,
-          onChange: () => {
+          onChange: (next) => {
             if (!dirtyRef.current) {
               dirtyRef.current = true;
               setDirty(true);
               void doc.docMarkDirty(path);
             }
+            // Cheap re-parse: only the first ~200 bytes matter for
+            // frontmatter; readRunIn bails fast when no fence is present.
+            reportRunIn(next);
           },
           onSave: () => {
             void save();

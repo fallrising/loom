@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 
 import type { SessionId } from "../../contracts/SessionId";
@@ -12,13 +13,26 @@ export interface TerminalNodeData {
   cwd: string;
   cmd: string | null;
   shell: string;
+  /// Optional user-given name. When set, runnable blocks can route to
+  /// this terminal via `run_in: <name>` frontmatter (D-6 step 1).
+  name?: string | null;
   onKill: () => void;
   onClose: () => void;
+  onRename: (next: string | null) => void;
   exitCode?: number | null;
 }
 
 export function TerminalNode({ data }: NodeProps) {
   const d = data as unknown as TerminalNodeData;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<string>(d.name ?? "");
+
+  const commit = () => {
+    const trimmed = draft.trim();
+    d.onRename(trimmed === "" ? null : trimmed);
+    setEditing(false);
+  };
+
   return (
     <div
       className={CSS.nodeFrame}
@@ -30,6 +44,34 @@ export function TerminalNode({ data }: NodeProps) {
       <Handle type="source" position={Position.Right} id="out" />
       <div className={CSS.nodeHeader}>
         <strong>terminal</strong>
+        {editing ? (
+          <input
+            className="loom-name-input nodrag"
+            autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commit();
+              if (e.key === "Escape") {
+                setDraft(d.name ?? "");
+                setEditing(false);
+              }
+            }}
+            onBlur={commit}
+            placeholder="name"
+          />
+        ) : (
+          <button
+            className="loom-name-button"
+            title="rename — referenced by `run_in:` in a document's frontmatter"
+            onClick={() => {
+              setDraft(d.name ?? "");
+              setEditing(true);
+            }}
+          >
+            {d.name ?? "(rename)"}
+          </button>
+        )}
         <span className="sid">{d.sessionId}</span>
         <button onClick={d.onKill}>kill</button>
         <button onClick={d.onClose}>close</button>

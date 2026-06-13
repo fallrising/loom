@@ -5,11 +5,13 @@ import { CSS, NODE_SIZE } from "./config";
 export interface TombstoneNodeData {
   reason: string;
   /// The original spawn config so the restart button can reuse it.
-  /// We keep cwd/cmd/shell as plain strings since B1 only persists those.
+  /// `name` carries the optional `run_in:` target name forward across
+  /// restart so a doc that references the terminal by name keeps working.
   was: {
     cwd: string;
     cmd: string | null;
     shell: string;
+    name?: string | null;
   };
   /// Exit code if known (None on signal-kill on macOS).
   exitCode?: number | null;
@@ -30,6 +32,7 @@ export function TombstoneNode({ data }: NodeProps) {
       <Handle type="target" position={Position.Left} />
       <div className={CSS.nodeHeader}>
         <strong>session ended</strong>
+        {d.was.name && <span className="sid">{d.was.name}</span>}
         {d.exitCode !== undefined && d.exitCode !== null && (
           <span className="meta">code={d.exitCode}</span>
         )}
