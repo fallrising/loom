@@ -35,11 +35,17 @@ export async function aiStatus(): Promise<AiStatus> {
   return invoke<AiStatus>("ai_status");
 }
 
+export interface PinnedContext {
+  source: string;
+  content: string;
+}
+
 export async function aiAsk(
   prompt: string,
   contextDoc: string | null,
+  pinnedContext: PinnedContext[] = [],
 ): Promise<string> {
-  return invoke<string>("ai_ask", { prompt, contextDoc });
+  return invoke<string>("ai_ask", { prompt, contextDoc, pinnedContext });
 }
 
 export async function aiCancel(requestId: string): Promise<boolean> {

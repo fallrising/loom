@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::client::{CompletionRequest, Streamer};
 use super::error::{AiError, AiResult};
-use super::provider::{Provider, ProviderConfig, ProviderKind, StreamEvent, Usage};
+use super::provider::{PinnedContext, Provider, ProviderConfig, ProviderKind, StreamEvent, Usage};
 use super::providers::{AnthropicProvider, OpenAiProvider};
 
 pub type AiRequestId = String;
@@ -124,6 +124,7 @@ impl AiService {
         request_id: AiRequestId,
         prompt: String,
         context_doc: Option<String>,
+        pinned_context: Vec<PinnedContext>,
         mut emit_chunk: F,
     ) -> AiResult<()>
     where
@@ -143,6 +144,7 @@ impl AiService {
         let req = CompletionRequest {
             prompt,
             context_doc,
+            pinned_context,
         };
         let req_id_for_callback = request_id.clone();
         let result = streamer

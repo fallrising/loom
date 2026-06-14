@@ -126,11 +126,25 @@ struct OpenAiUsage {
 }
 
 fn build_user_message(input: &CompletionInput) -> String {
-    match &input.context_doc {
-        Some(doc) if !doc.trim().is_empty() => format!(
-            "The following is the user's current document:\n\n---\n{doc}\n---\n\nUser's instruction:\n{}",
-            input.prompt
-        ),
-        _ => input.prompt.clone(),
+    use std::fmt::Write as _;
+
+    let mut out = String::new();
+    for pc in &input.pinned_context {
+        let _ = writeln!(
+            out,
+            "<context source=\"{}\">\n{}\n</context>\n",
+            pc.source, pc.content
+        );
     }
+    match &input.context_doc {
+        Some(doc) if !doc.trim().is_empty() => {
+            let _ = write!(
+                out,
+                "The following is the user's current document:\n\n---\n{doc}\n---\n\nUser's instruction:\n{}",
+                input.prompt
+            );
+        }
+        _ => out.push_str(&input.prompt),
+    }
+    out
 }

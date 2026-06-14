@@ -37,6 +37,8 @@ export function edgeStyleFor(kind: EdgeKind): {
 /// - doc → terminal : `triggers` (▶ injection target)
 /// - terminal → doc : `feeds_output_to` (pty:io batches feed the doc's
 ///                    runnable-block output sections)
+/// - doc → doc      : `context_for` (source doc body becomes a pinned
+///                    context block in the target doc's AI prompt)
 ///
 /// Anything else, including connections involving tombstones, is rejected
 /// (returns null) so the canvas drops the user's drag without creating an
@@ -48,6 +50,9 @@ export function inferKindFromHandles(
   if (sourceType === "document" && targetType === "terminal") return "triggers";
   if (sourceType === "terminal" && targetType === "document") {
     return "feeds_output_to";
+  }
+  if (sourceType === "document" && targetType === "document") {
+    return "context_for";
   }
   return null;
 }

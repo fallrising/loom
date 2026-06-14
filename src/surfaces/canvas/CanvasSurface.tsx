@@ -163,6 +163,27 @@ function CanvasInner({
     [edges, nodes],
   );
 
+  // For each document node, find the document paths whose content should
+  // be pinned into the doc's AI prompt. These are the `document`-typed
+  // sources of every incoming `context_for` edge.
+  const contextDocsFor = useCallback(
+    (docNodeId: string): string[] => {
+      const out: string[] = [];
+      for (const e of edges) {
+        if (e.target !== docNodeId) continue;
+        if ((e.data as LoomEdgeData | undefined)?.kind !== "context_for") {
+          continue;
+        }
+        const src = nodes.find((n) => n.id === e.source);
+        if (!src || src.type !== "document") continue;
+        const data = src.data as { path?: string } | undefined;
+        if (data?.path) out.push(data.path);
+      }
+      return out;
+    },
+    [edges, nodes],
+  );
+
   const removeNode = useCallback((id: string) => {
     setNodes((prev) => prev.filter((n) => n.id !== id));
     setEdges((prev) => prev.filter((e) => e.source !== id && e.target !== id));
@@ -311,6 +332,10 @@ function CanvasInner({
   useEffect(() => {
     feedersForRef.current = feedersFor;
   }, [feedersFor]);
+  const contextDocsForRef = useRef(contextDocsFor);
+  useEffect(() => {
+    contextDocsForRef.current = contextDocsFor;
+  }, [contextDocsFor]);
   const restartRef = useRef(restartTombstone);
   useEffect(() => {
     restartRef.current = restartTombstone;
@@ -414,6 +439,7 @@ function CanvasInner({
               path: s.path,
               triggersTarget: null,
               feedingTerminalIds: [],
+              pinnedContextDocs: [],
               onClose: () => closeDocument(s.id),
               onRunInChange: (name: string | null) =>
                 onRunInChange(s.id, name),
@@ -628,6 +654,7 @@ function CanvasInner({
           path,
           triggersTarget: triggersTargetForRef.current(nodeId),
           feedingTerminalIds: feedersForRef.current(nodeId),
+          pinnedContextDocs: contextDocsForRef.current(nodeId),
           onClose: () => closeDocument(nodeId),
           onRunInChange: (name: string | null) =>
             onRunInChange(nodeId, name),
@@ -664,27 +691,33 @@ function CanvasInner({
         if (n.type !== "document") return n;
         const newTarget = triggersTargetFor(n.id);
         const newFeeders = feedersFor(n.id);
+        const newPinned = contextDocsFor(n.id);
         const newRunInName = runInMap.get(n.id) ?? null;
         const newRunInMatched =
           newRunInName !== null && nameToNodeId.has(newRunInName);
         const oldData = n.data as {
           triggersTarget?: SessionId | null;
           feedingTerminalIds?: SessionId[];
+          pinnedContextDocs?: string[];
           runInName?: string | null;
           runInMatched?: boolean;
         };
         const oldTarget = oldData.triggersTarget ?? null;
         const oldFeeders = oldData.feedingTerminalIds ?? [];
+        const oldPinned = oldData.pinnedContextDocs ?? [];
         const oldRunInName = oldData.runInName ?? null;
         const oldRunInMatched = oldData.runInMatched ?? false;
         const targetSame = oldTarget === newTarget;
         const feedersSame =
           oldFeeders.length === newFeeders.length &&
           oldFeeders.every((v, i) => v === newFeeders[i]);
+        const pinnedSame =
+          oldPinned.length === newPinned.length &&
+          oldPinned.every((v, i) => v === newPinned[i]);
         const runInSame =
           oldRunInName === newRunInName &&
           oldRunInMatched === newRunInMatched;
-        if (targetSame && feedersSame && runInSame) return n;
+        if (targetSame && feedersSame && pinnedSame && runInSame) return n;
         changed = true;
         return {
           ...n,
@@ -692,6 +725,7 @@ function CanvasInner({
             ...n.data,
             triggersTarget: newTarget,
             feedingTerminalIds: newFeeders,
+            pinnedContextDocs: newPinned,
             runInName: newRunInName,
             runInMatched: newRunInMatched,
           },
@@ -699,7 +733,7 @@ function CanvasInner({
       });
       return changed ? next : prev;
     });
-  }, [triggersTargetFor, feedersFor, runInMap, nodes]);
+  }, [triggersTargetFor, feedersFor, contextDocsFor, runInMap, nodes]);
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     setNodes((nds) => applyNodeChanges(changes, nds));

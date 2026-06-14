@@ -22,7 +22,7 @@ impl Provider for AnthropicProvider {
     }
 
     fn prepare(&self, cfg: &ProviderConfig, input: &CompletionInput) -> PreparedRequest {
-        let user_text = build_user_message(input);
+        let user_content = build_user_content(input);
         let body = serde_json::json!({
             "model": cfg.model,
             "max_tokens": cfg.max_tokens,
@@ -34,10 +34,7 @@ impl Provider for AnthropicProvider {
             }],
             "messages": [{
                 "role": "user",
-                "content": [{
-                    "type": "text",
-                    "text": user_text,
-                }],
+                "content": user_content,
             }],
         });
         PreparedRequest {
@@ -140,12 +137,115 @@ impl From<Usage> for ProviderUsage {
     }
 }
 
-fn build_user_message(input: &CompletionInput) -> String {
-    match &input.context_doc {
+/// Build the user-message content array. Pinned contexts come first as
+/// individual text blocks (so they're easy for the model to reference by
+/// `source` name). A single `cache_control: ephemeral` breakpoint sits on
+/// the last pinned block — that caches the whole pinned-context prefix
+/// for the 5-minute TTL, so follow-up turns with the same pinned set
+/// pay 10% on those tokens. The final block is the "this doc" preamble
+/// + user prompt (always varying, never cached).
+fn build_user_content(input: &CompletionInput) -> Vec<serde_json::Value> {
+    let mut blocks: Vec<serde_json::Value> = input
+        .pinned_context
+        .iter()
+        .map(|pc| {
+            serde_json::json!({
+                "type": "text",
+                "text": format!(
+                    "<context source=\"{}\">\n{}\n</context>",
+                    pc.source, pc.content
+                ),
+            })
+        })
+        .collect();
+    if let Some(serde_json::Value::Object(map)) = blocks.last_mut() {
+        map.insert(
+            "cache_control".into(),
+            serde_json::json!({ "type": "ephemeral" }),
+        );
+    }
+
+    let final_text = match &input.context_doc {
         Some(doc) if !doc.trim().is_empty() => format!(
             "The following is the user's current document:\n\n---\n{doc}\n---\n\nUser's instruction:\n{}",
             input.prompt
         ),
         _ => input.prompt.clone(),
+    };
+    blocks.push(serde_json::json!({
+        "type": "text",
+        "text": final_text,
+    }));
+    blocks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::provider::PinnedContext;
+
+    fn input_with_pinned(pinned: Vec<PinnedContext>) -> CompletionInput {
+        CompletionInput {
+            prompt: "Summarize.".into(),
+            context_doc: None,
+            pinned_context: pinned,
+        }
+    }
+
+    #[test]
+    fn no_pinned_emits_single_prompt_block() {
+        let content = build_user_content(&input_with_pinned(vec![]));
+        assert_eq!(content.len(), 1);
+        assert_eq!(content[0]["type"], "text");
+        assert_eq!(content[0]["text"], "Summarize.");
+        assert!(content[0].get("cache_control").is_none());
+    }
+
+    #[test]
+    fn pinned_blocks_cache_breakpoint_on_last_pinned() {
+        let pinned = vec![
+            PinnedContext {
+                source: "a.md".into(),
+                content: "alpha".into(),
+            },
+            PinnedContext {
+                source: "b.md".into(),
+                content: "beta".into(),
+            },
+        ];
+        let content = build_user_content(&input_with_pinned(pinned));
+        assert_eq!(content.len(), 3, "two pinned + one prompt block");
+
+        assert!(content[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("source=\"a.md\""));
+        assert!(content[0].get("cache_control").is_none());
+
+        assert!(content[1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("source=\"b.md\""));
+        assert_eq!(content[1]["cache_control"]["type"], "ephemeral");
+
+        assert_eq!(content[2]["text"], "Summarize.");
+        assert!(content[2].get("cache_control").is_none());
+    }
+
+    #[test]
+    fn this_doc_preamble_still_works_alongside_pinned() {
+        let mut input = input_with_pinned(vec![PinnedContext {
+            source: "ref.md".into(),
+            content: "ref body".into(),
+        }]);
+        input.context_doc = Some("active doc body".into());
+        let content = build_user_content(&input);
+        assert_eq!(content.len(), 2);
+        // pinned block carries cache breakpoint
+        assert_eq!(content[0]["cache_control"]["type"], "ephemeral");
+        // final block embeds the active doc + prompt
+        let final_text = content[1]["text"].as_str().unwrap();
+        assert!(final_text.contains("active doc body"));
+        assert!(final_text.contains("Summarize."));
     }
 }

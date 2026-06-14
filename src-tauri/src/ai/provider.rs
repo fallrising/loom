@@ -71,12 +71,25 @@ pub struct ProviderConfig {
     pub max_tokens: u32,
 }
 
+/// A single pinned-context source the user attached via a `context_for`
+/// canvas edge. `source` is a short label (e.g., relative path) shown in
+/// the panel and embedded in the prompt so the model can reference it;
+/// `content` is the full body.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct PinnedContext {
+    pub source: String,
+    pub content: String,
+}
+
 /// What the user asked, plus optional context the assistant should
-/// ground its answer in (the current document body, for v1).
+/// ground its answer in. `context_doc` is "this doc" (always the active
+/// document body). `pinned_context` is the set of other documents wired
+/// in via incoming `context_for` edges on the canvas.
 #[derive(Debug, Clone)]
 pub struct CompletionInput {
     pub prompt: String,
     pub context_doc: Option<String>,
+    pub pinned_context: Vec<PinnedContext>,
 }
 
 /// Normalized intermediate the `Streamer` turns into a single HTTP call.

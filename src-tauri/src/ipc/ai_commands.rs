@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, State};
 
+use crate::ai::provider::PinnedContext;
 use crate::ai::{AiChunk, AiRequestId, AiService, AiStatus};
 
 pub const AI_EVENT: &str = "ai:event";
@@ -29,16 +30,18 @@ pub async fn ai_ask(
     state: State<'_, AiAppState>,
     prompt: String,
     context_doc: Option<String>,
+    pinned_context: Option<Vec<PinnedContext>>,
 ) -> Result<AiRequestId, String> {
     let request_id = format!("ai-{}", uuid::Uuid::now_v7());
     let svc = state.svc.clone();
     let app_handle = app.clone();
     let req_for_task = request_id.clone();
+    let pinned = pinned_context.unwrap_or_default();
     tokio::spawn(async move {
         let app_for_emit = app_handle.clone();
         let req_for_terminal = req_for_task.clone();
         let result = svc
-            .run(req_for_task, prompt, context_doc, move |chunk| {
+            .run(req_for_task, prompt, context_doc, pinned, move |chunk| {
                 if let Err(e) = app_for_emit.emit(AI_EVENT, &chunk) {
                     tracing::warn!(error = %e, "ai chunk emit failed");
                 }
