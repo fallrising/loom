@@ -5,6 +5,7 @@ import type { SessionId } from "../../contracts/SessionId";
 import { TerminalView } from "../../Terminal";
 
 import { CSS, NODE_SIZE } from "./config";
+import { TERMINAL_CONTEXT_HANDLE } from "./edges";
 
 export interface TerminalNodeData {
   sessionId: SessionId;
@@ -39,9 +40,19 @@ export function TerminalNode({ data }: NodeProps) {
       style={{ width: NODE_SIZE.terminal.width, height: NODE_SIZE.terminal.height }}
     >
       {/* Terminals receive `triggers` edges (left handle) and emit
-          `feeds_output_to` edges (right handle). */}
+          `feeds_output_to` edges (right handle). The top "context-out"
+          handle emits `context_for` — drag from here to a doc to pin
+          the scrollback into that doc's AI prompt as a cached context
+          block. */}
       <Handle type="target" position={Position.Left} id="in" />
       <Handle type="source" position={Position.Right} id="out" />
+      <Handle
+        type="source"
+        position={Position.Top}
+        id={TERMINAL_CONTEXT_HANDLE}
+        style={{ background: "#d09a5a" }}
+        title="drag to a doc to pin scrollback as AI context"
+      />
       <div className={CSS.nodeHeader}>
         <strong>terminal</strong>
         {editing ? (

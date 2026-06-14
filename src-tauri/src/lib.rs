@@ -95,6 +95,7 @@ pub fn run() {
             ipc::commands::pty_detach,
             ipc::commands::pty_list_sessions,
             ipc::commands::pty_session_meta,
+            ipc::commands::pty_scrollback,
             ipc::commands::home_dir,
             ipc::doc_commands::vault_root,
             ipc::doc_commands::doc_read,

@@ -70,6 +70,13 @@ export async function sessionMeta(
   return invoke<SessionMeta | null>("pty_session_meta", { sessionId });
 }
 
+export async function ptyScrollback(
+  sessionId: SessionId,
+  maxChars?: number,
+): Promise<string> {
+  return invoke<string>("pty_scrollback", { sessionId, maxChars });
+}
+
 export async function homeDir(): Promise<string> {
   return invoke<string>("home_dir");
 }

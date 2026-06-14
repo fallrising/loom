@@ -27,6 +27,7 @@ import { DocumentNode } from "./DocumentNode";
 import { TerminalNode } from "./TerminalNode";
 import { TombstoneNode } from "./TombstoneNode";
 import {
+  type ContextSource,
   type EdgeKind,
   edgeStyleFor,
   inferKindFromHandles,
@@ -49,6 +50,17 @@ const NODE_TYPES: NodeTypes = {
   document: DocumentNode,
   tombstone: TombstoneNode,
 };
+
+function contextSourceEq(
+  a: ContextSource | undefined,
+  b: ContextSource | undefined,
+): boolean {
+  if (!a || !b) return a === b;
+  if (a.kind !== b.kind) return false;
+  return a.kind === "doc"
+    ? a.path === (b as { path: string }).path
+    : a.sessionId === (b as { sessionId: string }).sessionId;
+}
 
 interface CanvasSurfaceProps {
   /// "add terminal" / "add document" — toggled by the App header.
@@ -163,21 +175,36 @@ function CanvasInner({
     [edges, nodes],
   );
 
-  // For each document node, find the document paths whose content should
-  // be pinned into the doc's AI prompt. These are the `document`-typed
-  // sources of every incoming `context_for` edge.
-  const contextDocsFor = useCallback(
-    (docNodeId: string): string[] => {
-      const out: string[] = [];
+  // For each document node, resolve every incoming `context_for` edge
+  // into a ContextSource — a doc path if the source is a `document` node,
+  // or a terminal session id if it's a `terminal` node. DocumentSurface
+  // fetches the body (via doc_read or pty_scrollback) at send time.
+  const contextSourcesFor = useCallback(
+    (docNodeId: string): ContextSource[] => {
+      const out: ContextSource[] = [];
       for (const e of edges) {
         if (e.target !== docNodeId) continue;
         if ((e.data as LoomEdgeData | undefined)?.kind !== "context_for") {
           continue;
         }
         const src = nodes.find((n) => n.id === e.source);
-        if (!src || src.type !== "document") continue;
-        const data = src.data as { path?: string } | undefined;
-        if (data?.path) out.push(data.path);
+        if (!src) continue;
+        if (src.type === "document") {
+          const data = src.data as { path?: string } | undefined;
+          if (data?.path) out.push({ kind: "doc", path: data.path });
+        } else if (src.type === "terminal") {
+          const data = src.data as
+            | { sessionId?: SessionId; name?: string | null }
+            | undefined;
+          if (data?.sessionId) {
+            const label = data.name ?? data.sessionId.slice(0, 8);
+            out.push({
+              kind: "terminal",
+              sessionId: data.sessionId,
+              label,
+            });
+          }
+        }
       }
       return out;
     },
@@ -332,10 +359,10 @@ function CanvasInner({
   useEffect(() => {
     feedersForRef.current = feedersFor;
   }, [feedersFor]);
-  const contextDocsForRef = useRef(contextDocsFor);
+  const contextSourcesForRef = useRef(contextSourcesFor);
   useEffect(() => {
-    contextDocsForRef.current = contextDocsFor;
-  }, [contextDocsFor]);
+    contextSourcesForRef.current = contextSourcesFor;
+  }, [contextSourcesFor]);
   const restartRef = useRef(restartTombstone);
   useEffect(() => {
     restartRef.current = restartTombstone;
@@ -439,7 +466,7 @@ function CanvasInner({
               path: s.path,
               triggersTarget: null,
               feedingTerminalIds: [],
-              pinnedContextDocs: [],
+              pinnedContextSources: [],
               onClose: () => closeDocument(s.id),
               onRunInChange: (name: string | null) =>
                 onRunInChange(s.id, name),
@@ -654,7 +681,7 @@ function CanvasInner({
           path,
           triggersTarget: triggersTargetForRef.current(nodeId),
           feedingTerminalIds: feedersForRef.current(nodeId),
-          pinnedContextDocs: contextDocsForRef.current(nodeId),
+          pinnedContextSources: contextSourcesForRef.current(nodeId),
           onClose: () => closeDocument(nodeId),
           onRunInChange: (name: string | null) =>
             onRunInChange(nodeId, name),
@@ -691,20 +718,20 @@ function CanvasInner({
         if (n.type !== "document") return n;
         const newTarget = triggersTargetFor(n.id);
         const newFeeders = feedersFor(n.id);
-        const newPinned = contextDocsFor(n.id);
+        const newPinned = contextSourcesFor(n.id);
         const newRunInName = runInMap.get(n.id) ?? null;
         const newRunInMatched =
           newRunInName !== null && nameToNodeId.has(newRunInName);
         const oldData = n.data as {
           triggersTarget?: SessionId | null;
           feedingTerminalIds?: SessionId[];
-          pinnedContextDocs?: string[];
+          pinnedContextSources?: ContextSource[];
           runInName?: string | null;
           runInMatched?: boolean;
         };
         const oldTarget = oldData.triggersTarget ?? null;
         const oldFeeders = oldData.feedingTerminalIds ?? [];
-        const oldPinned = oldData.pinnedContextDocs ?? [];
+        const oldPinned = oldData.pinnedContextSources ?? [];
         const oldRunInName = oldData.runInName ?? null;
         const oldRunInMatched = oldData.runInMatched ?? false;
         const targetSame = oldTarget === newTarget;
@@ -713,7 +740,7 @@ function CanvasInner({
           oldFeeders.every((v, i) => v === newFeeders[i]);
         const pinnedSame =
           oldPinned.length === newPinned.length &&
-          oldPinned.every((v, i) => v === newPinned[i]);
+          oldPinned.every((v, i) => contextSourceEq(v, newPinned[i]));
         const runInSame =
           oldRunInName === newRunInName &&
           oldRunInMatched === newRunInMatched;
@@ -725,7 +752,7 @@ function CanvasInner({
             ...n.data,
             triggersTarget: newTarget,
             feedingTerminalIds: newFeeders,
-            pinnedContextDocs: newPinned,
+            pinnedContextSources: newPinned,
             runInName: newRunInName,
             runInMatched: newRunInMatched,
           },
@@ -733,7 +760,7 @@ function CanvasInner({
       });
       return changed ? next : prev;
     });
-  }, [triggersTargetFor, feedersFor, contextDocsFor, runInMap, nodes]);
+  }, [triggersTargetFor, feedersFor, contextSourcesFor, runInMap, nodes]);
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     setNodes((nds) => applyNodeChanges(changes, nds));
@@ -751,6 +778,7 @@ function CanvasInner({
       const kind = inferKindFromHandles(
         sourceNode?.type as "document" | "terminal" | "tombstone" | undefined,
         targetNode?.type as "document" | "terminal" | "tombstone" | undefined,
+        conn.sourceHandle,
       );
       if (!kind) return;
       const styling = edgeStyleFor(kind);

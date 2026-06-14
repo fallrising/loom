@@ -4,6 +4,7 @@ import type { SessionId } from "../../contracts/SessionId";
 import { DocumentSurface } from "../document";
 
 import { CSS, NODE_SIZE } from "./config";
+import type { ContextSource } from "./edges";
 
 export interface DocumentNodeData {
   path: string;
@@ -16,9 +17,10 @@ export interface DocumentNodeData {
   /// for the Pin button (TDD §8 step 5, not yet implemented). We keep
   /// the data flowing so that when Pin lands it's a one-line wire-up.
   feedingTerminalIds: SessionId[];
-  /// Document paths whose content should be pinned into this doc's AI
-  /// prompt — derived from incoming `context_for` edges.
-  pinnedContextDocs: string[];
+  /// Context sources whose content should be pinned into this doc's AI
+  /// prompt — derived from incoming `context_for` edges. Each source is
+  /// either a vault document or a live terminal scrollback.
+  pinnedContextSources: ContextSource[];
   /// Current `run_in:` frontmatter value (null if absent / empty), and
   /// whether it resolves to a known terminal. Surfaces the D-6 step 1
   /// state to the user so they know when to rename a terminal.
@@ -69,7 +71,7 @@ export function DocumentNode({ data }: NodeProps) {
           onClose={d.onClose}
           activeTerminalId={d.triggersTarget}
           onRunInChange={d.onRunInChange}
-          pinnedContextDocs={d.pinnedContextDocs}
+          pinnedContextSources={d.pinnedContextSources}
         />
       </div>
       {/* Right handle emits `triggers` to a terminal. */}

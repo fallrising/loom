@@ -191,6 +191,16 @@ impl PtyManager {
         self.sessions.lock().get(sid).map(|e| e.session.clone())
     }
 
+    /// Concatenated scrollback for a session. Returns the tail of the
+    /// ring buffer's frames, truncated from the head to at most
+    /// `max_chars` chars. Used to ship terminal output as AI context.
+    pub fn scrollback(&self, sid: &SessionId, max_chars: usize) -> PtyResult<String> {
+        let session = self
+            .get_session(sid)
+            .ok_or_else(|| PtyError::NotFound(sid.clone()))?;
+        Ok(scrollback_from_frames(session.ring().snapshot(), max_chars))
+    }
+
     /// Current `StreamId` of the active subscription, if any. Useful in
     /// tests to assert "this manager has emitted under this stream id".
     pub fn current_stream(&self, sid: &SessionId) -> Option<StreamId> {
@@ -199,6 +209,25 @@ impl PtyManager {
             .get(sid)
             .and_then(|e| e.subscription.as_ref().map(|s| s.stream_id.clone()))
     }
+}
+
+/// Concat the ring's frames and truncate the head to `max_chars` chars
+/// along a UTF-8 boundary. Extracted for unit tests — the network of
+/// PtySession + spawn_blocking makes the full path painful to fake.
+fn scrollback_from_frames(frames: Vec<super::ring_buffer::Frame>, max_chars: usize) -> String {
+    let mut combined = String::with_capacity(frames.iter().map(|f| f.text.len()).sum());
+    for f in frames {
+        combined.push_str(&f.text);
+    }
+    if combined.len() > max_chars {
+        let cut = combined.len() - max_chars;
+        let mut idx = cut;
+        while idx < combined.len() && !combined.is_char_boundary(idx) {
+            idx += 1;
+        }
+        combined = combined[idx..].to_string();
+    }
+    combined
 }
 
 fn spawn_exit_watcher(
@@ -222,4 +251,41 @@ fn fresh_session_id() -> SessionId {
 
 fn fresh_stream_id() -> StreamId {
     StreamId(format!("strm-{}", uuid::Uuid::now_v7()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pty::ring_buffer::Frame;
+
+    fn frame(seq: u64, text: &str) -> Frame {
+        Frame {
+            seq,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn scrollback_concats_frames_in_order() {
+        let frames = vec![frame(0, "alpha "), frame(1, "beta "), frame(2, "gamma")];
+        assert_eq!(scrollback_from_frames(frames, 999), "alpha beta gamma");
+    }
+
+    #[test]
+    fn scrollback_truncates_head_to_max_chars() {
+        let frames = vec![frame(0, "0123456789"), frame(1, "abcdef")];
+        // Total 16; keep last 6.
+        assert_eq!(scrollback_from_frames(frames, 6), "abcdef");
+    }
+
+    #[test]
+    fn scrollback_keeps_utf8_boundary() {
+        // "ñ" is 2 bytes (0xC3 0xB1). Asking for 1 char on "aañ" (4 bytes)
+        // would land mid-codepoint; we widen forward to the next boundary.
+        let frames = vec![frame(0, "aañ")];
+        let out = scrollback_from_frames(frames, 1);
+        // Result must be valid UTF-8 and strictly shorter than the input.
+        assert!(out.len() <= 2);
+        assert!(out.chars().count() <= 2);
+    }
 }

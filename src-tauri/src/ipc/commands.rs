@@ -138,6 +138,21 @@ pub fn pty_session_meta(state: State<'_, AppState>, session_id: SessionId) -> Op
     })
 }
 
+const DEFAULT_SCROLLBACK_CHARS: u32 = 8_000;
+
+#[tauri::command]
+pub fn pty_scrollback(
+    state: State<'_, AppState>,
+    session_id: SessionId,
+    max_chars: Option<u32>,
+) -> Result<String, String> {
+    let cap = max_chars.unwrap_or(DEFAULT_SCROLLBACK_CHARS) as usize;
+    state
+        .pty
+        .scrollback(&session_id, cap)
+        .map_err(|e| e.to_string())
+}
+
 // `tauri::generate_handler!` produces a closure whose type only the macro
 // site can express, so the actual `invoke_handler(generate_handler![…])`
 // call lives in `lib.rs::run()` next to the builder. The individual
